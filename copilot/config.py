@@ -10,6 +10,8 @@ from langchain_core.rate_limiters import InMemoryRateLimiter
 
 MAX_RETRIES = 3
 DEFAULT_REQUESTS_PER_MINUTE = "6"
+# The start of MODEL decides which key is used.
+API_KEY_SETTINGS = {"google_genai": "GOOGLE_API_KEY", "groq": "GROQ_API_KEY"}
 
 
 def _setting(name: str, default: str = "") -> str:
@@ -30,11 +32,16 @@ def _requests_per_minute() -> int:
 
 def get_model() -> BaseChatModel:
     """Make the chat model named in MODEL, with retries and a rate limiter."""
-    api_key = _setting("GOOGLE_API_KEY")
+    model_name = _setting("MODEL")
+    provider, _, name = model_name.partition(":")
+    if provider not in API_KEY_SETTINGS or not name:
+        raise RuntimeError(
+            f"MODEL must look like google_genai:MODEL-NAME or groq:MODEL-NAME, not {model_name!r}."
+        )
     # The temperature is left alone on purpose (S4).
     return init_chat_model(
-        _setting("MODEL"),
-        google_api_key=api_key,
+        model_name,
+        api_key=_setting(API_KEY_SETTINGS[provider]),
         max_retries=MAX_RETRIES,
         rate_limiter=InMemoryRateLimiter(requests_per_second=_requests_per_minute() / 60),
     )

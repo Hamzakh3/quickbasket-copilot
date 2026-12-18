@@ -85,6 +85,34 @@ def test_S4_missing_setting_stops_with_a_clear_message(
         get_model()
 
 
+def test_S4_groq_model_uses_the_groq_key(settings: pytest.MonkeyPatch) -> None:
+    settings.setenv("MODEL", "groq:made-up/model")
+    settings.setenv("GROQ_API_KEY", "made-up-groq-key")
+    settings.setenv("GOOGLE_API_KEY", "")  # not needed for Groq
+    model = get_model()
+    assert model.model_name == "made-up/model"
+    assert model.groq_api_key.get_secret_value() == "made-up-groq-key"
+    assert model.rate_limiter.requests_per_second == pytest.approx(12 / 60)
+    assert model.max_retries == 3
+    assert "temperature" not in model.model_fields_set
+
+
+def test_S4_missing_groq_key_stops_with_a_clear_message(settings: pytest.MonkeyPatch) -> None:
+    settings.setenv("MODEL", "groq:made-up/model")
+    settings.setenv("GROQ_API_KEY", "")
+    with pytest.raises(RuntimeError, match="GROQ_API_KEY"):
+        get_model()
+
+
+@pytest.mark.parametrize("value", ["made-up-model", "other:made-up-model", "groq:"])
+def test_S4_bad_model_name_stops_with_a_clear_message(
+    settings: pytest.MonkeyPatch, value: str
+) -> None:
+    settings.setenv("MODEL", value)
+    with pytest.raises(RuntimeError, match="MODEL must"):
+        get_model()
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "six"])
 def test_S4_bad_rate_limit_stops_with_a_clear_message(
     settings: pytest.MonkeyPatch, value: str
