@@ -9,7 +9,7 @@ Before task 1, the spec, plan and tasks must be committed. Do one task, commit i
 - [x] 1 (R5): Write the tests R5-a to R5-f and the extra card test | Files: tests/test_store.py | Done when: the 7 tests fail because `mask_pii` does not exist yet
 - [x] 2 (R5): Build `mask_pii` | Files: copilot/safety.py | Done when: the 7 tests from task 1 pass
 - [x] 3 (R1): Write the tests R1-a to R1-c and the extra test for spaces around an ID | Files: tests/test_store.py | Done when: the 4 new tests fail because `normalize_order_id` does not exist yet
-- [ ] 4 (R1): Build `normalize_order_id` | Files: copilot/store.py | Done when: all 11 tests so far pass
+- [x] 4 (R1): Build `normalize_order_id` | Files: copilot/store.py | Done when: all 11 tests so far pass
 - [x] 5 (R2, R3, R4): Write the tests R2-a to R2-d, R3-a and R4-a to R4-c | Files: tests/test_store.py | Done when: the 8 new tests fail because `Store` does not exist yet
 - [ ] 6 (R2, R3, R4): Build `Store` (read the data files, keep the date) and `get_order` | Files: copilot/store.py | Done when: all 19 tests so far pass
 - [x] 7 (R6): Write the tests R6-a to R6-e and the 2 extra search tests | Files: tests/test_store.py | Done when: the 7 new tests fail because `find_products` does not exist yet
