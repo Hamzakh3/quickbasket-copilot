@@ -27,6 +27,16 @@ REASON_CATEGORIES: Mapping[str, frozenset[str]] = MappingProxyType(
 # Last day a refund is allowed. The delivery day is day 0 (R11).
 FRESH_LIMIT_DAYS = 1
 OTHER_LIMIT_DAYS = 7
+TICKET_CATEGORIES = (
+    "order_status",
+    "refund",
+    "delivery_problem",
+    "product_question",
+    "complaint",
+    "other",
+)
+TICKET_PRIORITIES = ("low", "normal", "high", "urgent")
+MAX_SUMMARY_CHARS = 200
 
 _ORDER_ID = re.compile(r"#?QB[ -]?([0-9]{4})", re.IGNORECASE)
 
@@ -56,6 +66,19 @@ def _not_eligible(message: str) -> dict[str, Any]:
     return {"eligible": False, "amount": 0, "message": message}
 
 
+def _ticket_problem(summary: str, category: str, priority: str) -> str | None:
+    """Say why the ticket text is refused, or None when it is fine (R15, R16)."""
+    if not summary.strip():
+        return "The summary is empty."
+    if len(summary) > MAX_SUMMARY_CHARS:
+        return f"The summary is longer than {MAX_SUMMARY_CHARS} characters."
+    if category not in TICKET_CATEGORIES:
+        return f"The category must be one of: {', '.join(TICKET_CATEGORIES)}."
+    if priority not in TICKET_PRIORITIES:
+        return f"The priority must be one of: {', '.join(TICKET_PRIORITIES)}."
+    return None
+
+
 def _mask_phone(phone: str) -> str:
     """Show only the first 4 and the last 2 digits (R3)."""
     return f"{phone[:4]}-*****{phone[-2:]}"
@@ -74,6 +97,7 @@ class Store:
         self._products = _load(Path(data_dir) / "products.json", "sku")
         self._today = date.fromisoformat(store_today() if today is None else today)
         self._refunds: list[dict[str, Any]] = []
+        self._tickets: list[dict[str, Any]] = []
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         """Return the order with personal data hidden, or None (R2 to R4)."""
@@ -142,6 +166,31 @@ class Store:
     def list_refunds(self) -> list[dict[str, Any]]:
         """Return copies, so a caller cannot change the store."""
         return [dict(refund) for refund in self._refunds]
+
+    def create_ticket(
+        self, summary: str, category: str, priority: str, order_id: str | None = None
+    ) -> dict[str, Any]:
+        """Create a ticket for staff. An empty order ID means no order (R15 to R17)."""
+        problem = _ticket_problem(summary, category, priority)
+        if problem:
+            return {"ok": False, "error": problem}
+        has_order = bool(order_id and order_id.strip())
+        order = self._find_order(order_id) if has_order else None
+        if has_order and order is None:
+            return {"ok": False, "error": "The order was not found."}
+        ticket = {
+            "ticket_id": f"T-{len(self._tickets) + 1:04d}",
+            "summary": mask_pii(summary),
+            "category": category,
+            "priority": priority,
+            "order_id": order["order_id"] if order else None,
+        }
+        self._tickets.append(ticket)
+        return {"ok": True, "ticket_id": ticket["ticket_id"]}
+
+    def list_tickets(self) -> list[dict[str, Any]]:
+        """Return copies, so a caller cannot change the store."""
+        return [dict(ticket) for ticket in self._tickets]
 
     def _already_refunded(self, order_id: str, sku: str) -> bool:
         return any(r["order_id"] == order_id and r["sku"] == sku for r in self._refunds)
