@@ -10,6 +10,9 @@ from copilot.config import store_today
 from copilot.safety import mask_pii
 
 MAX_PRODUCTS = 5
+REFUND_REASONS = frozenset(
+    {"damaged", "wrong_item", "missing", "expired", "not_working", "changed_mind"}
+)
 
 _ORDER_ID = re.compile(r"#?QB[ -]?([0-9]{4})", re.IGNORECASE)
 
@@ -18,6 +21,25 @@ def normalize_order_id(text: str) -> str | None:
     """Return the ID in standard form, like "QB-1001", or None (R1)."""
     match = _ORDER_ID.fullmatch(text.strip())
     return f"QB-{match.group(1)}" if match else None
+
+
+def _normalize_sku(sku: str) -> str:
+    return sku.strip().upper()
+
+
+def _normalize_reason(reason: str) -> str:
+    """Turn "Wrong item" or "wrong-item" into "wrong_item" (R9)."""
+    return re.sub(r"[ -]+", "_", reason.strip().lower())
+
+
+def _find_line(order: dict[str, Any], sku: str) -> dict[str, Any] | None:
+    """Return the item line with this SKU, or None (R8)."""
+    wanted = _normalize_sku(sku)
+    return next((line for line in order["items"] if line["sku"] == wanted), None)
+
+
+def _not_eligible(message: str) -> dict[str, Any]:
+    return {"eligible": False, "amount": 0, "message": message}
 
 
 def _mask_phone(phone: str) -> str:
@@ -68,6 +90,21 @@ class Store:
             if wanted in product["name"].lower() or wanted in product["sku"].lower()
         ]
         return found[:MAX_PRODUCTS]
+
+    def check_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        """Say if an item line can be refunded, and how much. It never pays."""
+        order = self._find_order(order_id)
+        if order is None:
+            return _not_eligible("The order was not found.")
+        if order["status"] != "delivered":
+            return _not_eligible("Only delivered orders can be refunded.")
+        line = _find_line(order, sku)
+        if line is None:
+            return _not_eligible("The item is not in this order.")
+        if _normalize_reason(reason) not in REFUND_REASONS:
+            return _not_eligible("The reason is not accepted.")
+        amount = line["qty"] * line["price"]
+        return {"eligible": True, "amount": amount, "message": f"Can be refunded for Rs {amount}."}
 
     def _find_order(self, order_id: str) -> dict[str, Any] | None:
         """Return the stored order. It has the full phone number: never show it."""
