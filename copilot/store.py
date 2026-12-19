@@ -1,6 +1,13 @@
 """Orders, products, refunds and tickets. All money rules live here (no AI)."""
 
+import json
 import re
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from copilot.config import store_today
+from copilot.safety import mask_pii
 
 _ORDER_ID = re.compile(r"#?QB[ -]?([0-9]{4})", re.IGNORECASE)
 
@@ -9,3 +16,57 @@ def normalize_order_id(text: str) -> str | None:
     """Return the ID in standard form, like "QB-1001", or None (R1)."""
     match = _ORDER_ID.fullmatch(text.strip())
     return f"QB-{match.group(1)}" if match else None
+
+
+def _mask_phone(phone: str) -> str:
+    """Show only the first 4 and the last 2 digits (R3)."""
+    return f"{phone[:4]}-*****{phone[-2:]}"
+
+
+def _load(path: Path, key: str) -> dict[str, dict[str, Any]]:
+    """Read a JSON list of records and index it by one field."""
+    return {record[key]: record for record in json.loads(path.read_text(encoding="utf-8"))}
+
+
+class Store:
+    """One store with its own refunds and tickets, starting empty (R18)."""
+
+    def __init__(self, data_dir: str | Path = "data", today: str | None = None) -> None:
+        self._orders = _load(Path(data_dir) / "orders.json", "order_id")
+        self._products = _load(Path(data_dir) / "products.json", "sku")
+        self._today = date.fromisoformat(store_today() if today is None else today)
+
+    def get_order(self, order_id: str) -> dict[str, Any] | None:
+        """Return the order with personal data hidden, or None (R2 to R4)."""
+        order = self._find_order(order_id)
+        if order is None:
+            return None
+        return {
+            "order_id": order["order_id"],
+            "customer_name": order["customer_name"],
+            "phone": _mask_phone(order["phone"]),
+            "area": order["area"],
+            "note": mask_pii(order["note"]),
+            "status": order["status"],
+            "placed_on": order["placed_on"],
+            "delivered_on": order["delivered_on"],
+            "items": [self._item_details(line) for line in order["items"]],
+            "delivery_fee": order["delivery_fee"],
+            "total": order["total"],
+        }
+
+    def _find_order(self, order_id: str) -> dict[str, Any] | None:
+        """Return the stored order. It has the full phone number: never show it."""
+        standard_id = normalize_order_id(order_id)
+        return self._orders.get(standard_id) if standard_id else None
+
+    def _item_details(self, line: dict[str, Any]) -> dict[str, Any]:
+        product = self._products[line["sku"]]
+        return {
+            "sku": line["sku"],
+            "name": product["name"],
+            "category": product["category"],
+            "qty": line["qty"],
+            "price": line["price"],  # the price in the order, not today's price
+            "line_total": line["qty"] * line["price"],
+        }

@@ -11,7 +11,7 @@ Before task 1, the spec, plan and tasks must be committed. Do one task, commit i
 - [x] 3 (R1): Write the tests R1-a to R1-c and the extra test for spaces around an ID | Files: tests/test_store.py | Done when: the 4 new tests fail because `normalize_order_id` does not exist yet
 - [x] 4 (R1): Build `normalize_order_id` | Files: copilot/store.py | Done when: all 11 tests so far pass
 - [x] 5 (R2, R3, R4): Write the tests R2-a to R2-d, R3-a and R4-a to R4-c | Files: tests/test_store.py | Done when: the 8 new tests fail because `Store` does not exist yet
-- [ ] 6 (R2, R3, R4): Build `Store` (read the data files, keep the date) and `get_order` | Files: copilot/store.py | Done when: all 19 tests so far pass
+- [x] 6 (R2, R3, R4): Build `Store` (read the data files, keep the date) and `get_order` | Files: copilot/store.py | Done when: all 19 tests so far pass
 - [x] 7 (R6): Write the tests R6-a to R6-e and the 2 extra search tests | Files: tests/test_store.py | Done when: the 7 new tests fail because `find_products` does not exist yet
 - [ ] 8 (R6): Build `find_products` | Files: copilot/store.py | Done when: all 26 tests so far pass
 - [x] 9 (R7, R8, R9, R12): Write the tests R7-a to R9-b, R12-a and R12-b, and the extra tests for an unknown order and for spaces around the SKU and reason | Files: tests/test_store.py | Done when: the 10 new tests fail because `check_refund` does not exist yet
