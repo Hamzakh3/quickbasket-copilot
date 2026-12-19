@@ -2,17 +2,31 @@
 
 import json
 import re
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from copilot.config import store_today
 from copilot.safety import mask_pii
 
 MAX_PRODUCTS = 5
-REFUND_REASONS = frozenset(
-    {"damaged", "wrong_item", "missing", "expired", "not_working", "changed_mind"}
+_EVERY_CATEGORY = frozenset({"fresh", "grocery", "household", "electronics"})
+# Which item categories each refund reason fits (R9, R10).
+REASON_CATEGORIES: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        "damaged": _EVERY_CATEGORY,
+        "wrong_item": _EVERY_CATEGORY,
+        "missing": _EVERY_CATEGORY,
+        "expired": frozenset({"fresh", "grocery"}),
+        "not_working": frozenset({"electronics"}),
+        "changed_mind": frozenset({"grocery", "household"}),
+    }
 )
+# Last day a refund is allowed. The delivery day is day 0 (R11).
+FRESH_LIMIT_DAYS = 1
+OTHER_LIMIT_DAYS = 7
 
 _ORDER_ID = re.compile(r"#?QB[ -]?([0-9]{4})", re.IGNORECASE)
 
@@ -101,10 +115,33 @@ class Store:
         line = _find_line(order, sku)
         if line is None:
             return _not_eligible("The item is not in this order.")
-        if _normalize_reason(reason) not in REFUND_REASONS:
-            return _not_eligible("The reason is not accepted.")
+        problem = self._reason_problem(line, reason) or self._time_problem(order, line)
+        if problem:
+            return _not_eligible(problem)
         amount = line["qty"] * line["price"]
         return {"eligible": True, "amount": amount, "message": f"Can be refunded for Rs {amount}."}
+
+    def _category(self, line: dict[str, Any]) -> str:
+        return self._products[line["sku"]]["category"]
+
+    def _reason_problem(self, line: dict[str, Any], reason: str) -> str | None:
+        """Say why the reason is refused, or None when it is fine (R9, R10)."""
+        categories = REASON_CATEGORIES.get(_normalize_reason(reason))
+        if categories is None:
+            return "The reason is not accepted."
+        if self._category(line) not in categories:
+            return "The reason does not fit this kind of item."
+        return None
+
+    def _time_problem(self, order: dict[str, Any], line: dict[str, Any]) -> str | None:
+        """Say why the date is refused, or None when it is in time (R11)."""
+        days = (self._today - date.fromisoformat(order["delivered_on"])).days
+        if days < 0:
+            return "The delivery date is after today."
+        limit = FRESH_LIMIT_DAYS if self._category(line) == "fresh" else OTHER_LIMIT_DAYS
+        if days > limit:
+            return f"It is too late. The limit for this item is {limit} day(s) after delivery."
+        return None
 
     def _find_order(self, order_id: str) -> dict[str, Any] | None:
         """Return the stored order. It has the full phone number: never show it."""
