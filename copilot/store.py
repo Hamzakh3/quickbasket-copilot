@@ -73,6 +73,7 @@ class Store:
         self._orders = _load(Path(data_dir) / "orders.json", "order_id")
         self._products = _load(Path(data_dir) / "products.json", "sku")
         self._today = date.fromisoformat(store_today() if today is None else today)
+        self._refunds: list[dict[str, Any]] = []
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         """Return the order with personal data hidden, or None (R2 to R4)."""
@@ -118,8 +119,32 @@ class Store:
         problem = self._reason_problem(line, reason) or self._time_problem(order, line)
         if problem:
             return _not_eligible(problem)
+        if self._already_refunded(order["order_id"], line["sku"]):
+            return _not_eligible("This item was already refunded.")
         amount = line["qty"] * line["price"]
         return {"eligible": True, "amount": amount, "message": f"Can be refunded for Rs {amount}."}
+
+    def issue_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        """Refund one item line. Every rule is checked again first (R14)."""
+        check = self.check_refund(order_id, sku, reason)
+        if not check["eligible"]:
+            return {"ok": False, "error": check["message"]}
+        refund = {
+            "refund_id": f"RF-{len(self._refunds) + 1:04d}",
+            "order_id": normalize_order_id(order_id),
+            "sku": _normalize_sku(sku),
+            "reason": _normalize_reason(reason),
+            "amount": check["amount"],
+        }
+        self._refunds.append(refund)
+        return {"ok": True, "refund_id": refund["refund_id"], "amount": refund["amount"]}
+
+    def list_refunds(self) -> list[dict[str, Any]]:
+        """Return copies, so a caller cannot change the store."""
+        return [dict(refund) for refund in self._refunds]
+
+    def _already_refunded(self, order_id: str, sku: str) -> bool:
+        return any(r["order_id"] == order_id and r["sku"] == sku for r in self._refunds)
 
     def _category(self, line: dict[str, Any]) -> str:
         return self._products[line["sku"]]["category"]

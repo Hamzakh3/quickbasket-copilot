@@ -19,7 +19,7 @@ Before task 1, the spec, plan and tasks must be committed. Do one task, commit i
 - [x] 11 (R10, R11): Write the tests R10-a to R10-d and R11-a to R11-h, and the extra tests for the order note and the default date | Files: tests/test_store.py | Done when: the 14 new tests run, and those that expect a refusal fail (R10-b, R10-c, R10-d, R11-b, R11-d, R11-f, R11-g, R11-h and both extra tests). The other 4 already pass
 - [x] 12 (R10, R11): Add steps 5 to 7 of the plan to `check_refund` (category, future delivery date, time limit) | Files: copilot/store.py | Done when: all 50 tests so far pass
 - [x] 13 (R13, R14): Write the tests R13-a, R13-b and R14-a to R14-d | Files: tests/test_store.py | Done when: the 6 new tests fail because `issue_refund` and `list_refunds` do not exist yet
-- [ ] 14 (R13, R14): Build `issue_refund` and `list_refunds`, and add step 8 (already refunded) to `check_refund` | Files: copilot/store.py | Done when: all 56 tests so far pass
+- [x] 14 (R13, R14): Build `issue_refund` and `list_refunds`, and add step 8 (already refunded) to `check_refund` | Files: copilot/store.py | Done when: all 56 tests so far pass
 - [x] 15 (R15): Write the tests R15-a to R15-h | Files: tests/test_store.py | Done when: the 8 new tests fail because `create_ticket` and `list_tickets` do not exist yet
 - [x] 16 (R16, R17, R18): Write the tests R16-a to R16-d, R17-a, R17-b and R18-a to R18-c, and the extra test for changing a result | Files: tests/test_store.py | Done when: the 10 new tests fail because `create_ticket` and `list_tickets` do not exist yet
 - [ ] 17 (R15, R16, R17, R18): Build `create_ticket` and `list_tickets` | Files: copilot/store.py | Done when: all 74 tests in tests/test_store.py pass
