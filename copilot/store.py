@@ -9,6 +9,8 @@ from typing import Any
 from copilot.config import store_today
 from copilot.safety import mask_pii
 
+MAX_PRODUCTS = 5
+
 _ORDER_ID = re.compile(r"#?QB[ -]?([0-9]{4})", re.IGNORECASE)
 
 
@@ -54,6 +56,18 @@ class Store:
             "delivery_fee": order["delivery_fee"],
             "total": order["total"],
         }
+
+    def find_products(self, query: str) -> list[dict[str, Any]]:
+        """Find products by part of the name or SKU, at most 5 (R6)."""
+        wanted = query.strip().lower()
+        if not wanted:
+            return []
+        found = [
+            {key: product[key] for key in ("sku", "name", "category", "price", "in_stock")}
+            for product in self._products.values()
+            if wanted in product["name"].lower() or wanted in product["sku"].lower()
+        ]
+        return found[:MAX_PRODUCTS]
 
     def _find_order(self, order_id: str) -> dict[str, Any] | None:
         """Return the stored order. It has the full phone number: never show it."""
