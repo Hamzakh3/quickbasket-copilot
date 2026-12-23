@@ -13,7 +13,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 - [x] 4 (L7): Build `read_events` and `summarize_logs` | Files: copilot/logs.py | Done when: all 15 new tests so far pass
 
 ### The agent and staff approval
-- [ ] 5 (R28): Write the extra test for a fake model that fails, see it fail, then add scripted errors to the fake model | Files: tests/test_setup.py, tests/fakes.py | Done when: the new test passes and the older setup tests are still green
+- [x] 5 (R28): Write the extra test for a fake model that fails, see it fail, then add scripted errors to the fake model | Files: tests/test_setup.py, tests/fakes.py | Done when: the new test passes and the older setup tests are still green
 - [ ] 6 (R24): Write the tests R24-a to R24-j and the extra test for a bad tool input | Files: tests/test_agent.py | Done when: the 11 new tests fail because `build_agent` does not exist yet
 - [ ] 7 (G8, R14): Write the tests G8-a to G8-h and the extra test for the order note | Files: tests/test_agent.py | Done when: the 9 new tests fail because `build_agent` does not exist yet
 - [ ] 8 (R24, G8): Build `TOOL_NAMES`, the 5 tools and `build_agent`, with the approval pause from the start | Files: copilot/agent.py | Done when: the 20 tests from tasks 6 and 7 pass (36 new tests so far)

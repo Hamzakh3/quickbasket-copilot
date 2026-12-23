@@ -129,3 +129,12 @@ def test_S4_bad_store_date_stops_with_a_clear_message(
     settings.setenv("STORE_TODAY", value)
     with pytest.raises(RuntimeError, match="STORE_TODAY"):
         store_today()
+
+
+def test_S6_fake_model_can_fail() -> None:
+    model = FakeChatModel([RuntimeError("model is down"), "Back again."])
+
+    with pytest.raises(RuntimeError, match="model is down"):
+        model.invoke("Where is QB-1005?")
+    assert model.invoke("Where is QB-1005?").content == "Back again."
+    assert len(model.calls) == 2
