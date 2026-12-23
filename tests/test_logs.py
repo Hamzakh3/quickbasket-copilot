@@ -14,7 +14,19 @@ from typing import Any
 import pytest
 
 from tests.fakes import FakeChatModel, tool_call
-from tests.test_agent import CHAT, ask, break_once, final_reply, new_agent, new_store
+from tests.test_agent import (
+    CHAT,
+    approve,
+    ask,
+    break_once,
+    decide,
+    final_reply,
+    new_agent,
+    new_store,
+    refund_call,
+    reject,
+    two_calls,
+)
 
 # ---------- Helpers ----------
 
@@ -423,3 +435,149 @@ def test_L1_unwritable_log_does_not_stop_the_chat(
     seen = capsys.readouterr()
     assert "warning" in (seen.out + seen.err).lower()
     assert len(model.calls) == 2
+
+
+# ---------- Approvals and errors in the log ----------
+
+
+def refund_chat(path: Path, order_id: str, sku: str, reason: str,
+                decision: dict[str, str], thread: str = CHAT) -> None:
+    """One chat: the AI asks for one refund, staff decide, the AI replies."""
+    model = FakeChatModel([refund_call(order_id, sku, reason), "Done."])
+    agent = new_agent(model, new_store(), path)
+    ask(agent, f"Refund {sku} in {order_id}", thread=thread)
+    assert final_reply(decide(agent, [decision], thread=thread)) == "Done."
+    assert len(model.calls) == 2
+
+
+def test_L3a_approved_refund_events_in_order(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1001", "F-102", "damaged", approve())
+
+    assert events_of(path) == ["message_in", "approval", "tool_call", "message_out"]
+    assert {line["level"] for line in read_lines(path)} == {"INFO"}
+
+
+def test_L3b_rejected_refund_has_no_tool_call(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1001", "F-102", "damaged", reject("Need a photo first"))
+
+    assert events_of(path) == ["message_in", "approval", "message_out"]
+
+
+def test_L3c_broken_tool_gives_tool_call_and_error(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    store = new_store()
+    break_once(store, "get_order", "disk failure")
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}), "Sorry."])
+    ask(new_agent(model, store, path), "Where is QB-1005?")
+
+    tool_line = lines_of(path, "tool_call")[0]
+    assert (tool_line["level"], tool_line["ok"]) == ("INFO", False)
+    error_line = lines_of(path, "error")[0]
+    assert error_line["level"] == "ERROR"
+    assert error_line["where"] == "get_order"
+    assert error_line["error"] == "disk failure"
+    assert error_line["thread_id"] == CHAT
+    assert len(model.calls) == 2
+
+
+def test_L3d_failed_model_gives_an_error_line(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    model = FakeChatModel([RuntimeError("model is down")])
+    ask(new_agent(model, new_store(), path), "Where is QB-1005?")
+
+    assert events_of(path) == ["message_in", "error", "message_out"]
+    error_line = lines_of(path, "error")[0]
+    assert (error_line["level"], error_line["where"]) == ("ERROR", "model")
+    assert error_line["error"] == "model is down"
+    assert len(model.calls) == 1
+
+
+def test_L4d_phone_in_a_reject_reason_is_hidden(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1001", "F-102", "damaged", reject("Already called 0300-1234567"))
+
+    assert lines_of(path, "approval")[0]["reason"] == "Already called [PHONE]"
+    assert "1234567" not in path.read_text(encoding="utf-8")
+
+
+def test_L4i_api_key_is_never_logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "copilot.jsonl"
+    key = "made-up-key-QB1005-abc123"
+    monkeypatch.setenv("GOOGLE_API_KEY", key)
+    model = FakeChatModel([RuntimeError(f"The key {key} is not valid")])
+    ask(new_agent(model, new_store(), path), "Where is QB-1005?")
+
+    raw = path.read_text(encoding="utf-8")
+    assert key not in raw
+    assert "[KEY]" in lines_of(path, "error")[0]["error"]
+    assert len(model.calls) == 1
+
+
+def test_L6a_approval_is_logged_with_empty_reason(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1001", "F-102", "damaged", approve())
+
+    line = lines_of(path, "approval")[0]
+    assert (line["tool"], line["decision"], line["reason"]) == ("issue_refund", "approve", "")
+    assert line["thread_id"] == CHAT
+
+
+def test_L6b_reject_is_logged_with_its_reason(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1001", "F-102", "damaged", reject("Need a photo first"))
+
+    line = lines_of(path, "approval")[0]
+    assert (line["tool"], line["decision"], line["reason"]) == (
+        "issue_refund", "reject", "Need a photo first")
+
+
+def test_L6c_two_decisions_give_two_lines(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    both = two_calls(refund_call("QB-1008", "E-403", "damaged", "call_1"),
+                     refund_call("QB-1008", "E-404", "damaged", "call_2"))
+    model = FakeChatModel([both, "One refund is approved."])
+    agent = new_agent(model, new_store(), path)
+    ask(agent, "Both items in QB-1008 are broken")
+
+    decide(agent, [approve(), reject("Only one was broken")])
+
+    lines = lines_of(path, "approval")
+    assert [(line["decision"], line["reason"]) for line in lines] == [
+        ("approve", ""), ("reject", "Only one was broken")]
+    assert len(model.calls) == 2
+
+
+def test_L7b_summary_of_two_real_chats(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1001", "F-102", "damaged", approve(), thread="chat-A")
+    refund_chat(path, "QB-1009", "G-206", "changed_mind", reject("Not this time"),
+                thread="chat-B")
+
+    assert summary(path) == {
+        "messages_in": 2,
+        "messages_out": 2,
+        "tool_calls": 1,
+        "tool_errors": 0,
+        "blocked": 0,
+        "refunds_approved": 1,
+        "refunds_rejected": 1,
+        "errors": 0,
+    }
+
+
+def test_L7d_approved_day_8_counts_as_approved(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    refund_chat(path, "QB-1004", "H-301", "damaged", approve())
+
+    counts = summary(path)
+    assert counts["refunds_approved"] == 1
+    assert counts["tool_errors"] == 0
