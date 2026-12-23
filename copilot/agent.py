@@ -1,0 +1,131 @@
+"""The support copilot: LangChain agent, its 5 tools and its middleware (R24 to R29, G8).
+
+The tools have no rules of their own. Each one calls the store method with the
+same name, so every money rule stays in copilot/store.py.
+"""
+
+import json
+from typing import Any
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware, InterruptOnConfig
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import ToolCall
+from langchain_core.tools import BaseTool, tool
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+
+from copilot.store import Store, normalize_order_id
+
+TOOL_NAMES = ["get_order", "find_products", "check_refund", "issue_refund", "create_ticket"]
+ORDER_NOT_FOUND = "The order was not found."
+INSTRUCTIONS = "You are the QuickBasket support copilot."
+
+
+def _as_text(result: Any) -> str:
+    """Give a store result to the AI as JSON text."""
+    return json.dumps(result, ensure_ascii=False)
+
+
+def _make_tools(store: Store) -> list[BaseTool]:
+    """Make the 5 tools for this store only, so two agents share nothing."""
+
+    @tool
+    def get_order(order_id: str) -> str:
+        """Look up one order: its status, dates, items, prices and total.
+
+        Use it for every question about an order. Never guess order facts.
+        order_id: the order ID, like "QB-1001" (any form, like "qb 1001", is fine).
+        """
+        order = store.get_order(order_id)
+        return ORDER_NOT_FOUND if order is None else _as_text(order)
+
+    @tool
+    def find_products(query: str) -> str:
+        """Search products by part of the name or the SKU. Gives at most 5 products.
+
+        Use it for questions about products, prices and stock.
+        query: a word from the product name, like "milk", or a SKU like "F-102".
+        """
+        return _as_text(store.find_products(query))
+
+    @tool
+    def check_refund(order_id: str, sku: str, reason: str) -> str:
+        """Say if one item line can be refunded, and for how much. It never pays.
+
+        Always use it before you promise or mention a refund amount.
+        order_id: the order ID, like "QB-1001".
+        sku: the item's SKU in that order, like "F-102".
+        reason: one of damaged, wrong_item, missing, expired, not_working, changed_mind.
+        """
+        return _as_text(store.check_refund(order_id, sku, reason))
+
+    @tool
+    def issue_refund(order_id: str, sku: str, reason: str) -> str:
+        """Pay the refund for one item line. Staff must approve it first.
+
+        Use it only after check_refund said the item is eligible.
+        order_id: the order ID, like "QB-1001".
+        sku: the item's SKU in that order, like "F-102".
+        reason: one of damaged, wrong_item, missing, expired, not_working, changed_mind.
+        """
+        return _as_text(store.issue_refund(order_id, sku, reason))
+
+    @tool
+    def create_ticket(
+        summary: str, category: str, priority: str, order_id: str | None = None
+    ) -> str:
+        """Create a ticket for staff when you cannot solve the problem yourself.
+
+        Also use it for every request to cancel an order.
+        summary: one line, at most 200 characters, about what the customer needs.
+        category: one of order_status, refund, delivery_problem, product_question,
+            complaint, other.
+        priority: one of low, normal, high, urgent.
+        order_id: the order ID, like "QB-1001", or leave it out when there is no order.
+        """
+        return _as_text(store.create_ticket(summary, category, priority, order_id))
+
+    return [get_order, find_products, check_refund, issue_refund, create_ticket]
+
+
+def _refund_details(store: Store, args: dict[str, Any]) -> str:
+    """The text staff see before a refund: order, item, reason and amount (G8)."""
+    order_id = str(args.get("order_id", ""))
+    sku = str(args.get("sku", ""))
+    reason = str(args.get("reason", ""))
+    shown = f"Refund {sku or '?'} in {normalize_order_id(order_id) or order_id or '?'}, "
+    shown += f"reason: {reason or '?'}"
+    try:
+        check = store.check_refund(order_id, sku, reason)
+    except Exception:  # noqa: BLE001 - a failing check must never stop the pause
+        return f"{shown}, amount: unknown (the check failed)"
+    if not check["eligible"]:
+        return f"{shown}. The store will refuse it: {check['message']}"
+    return f"{shown}, amount: Rs {check['amount']}"
+
+
+def _approval_middleware(store: Store) -> HumanInTheLoopMiddleware:
+    """Pause before every refund. Staff can only approve or reject (G8)."""
+
+    def describe(tool_call: ToolCall, state: Any, runtime: Any) -> str:
+        return _refund_details(store, tool_call["args"])
+
+    refund_config = InterruptOnConfig(allowed_decisions=["approve", "reject"], description=describe)
+    return HumanInTheLoopMiddleware(interrupt_on={"issue_refund": refund_config})
+
+
+def build_agent(
+    model: BaseChatModel,
+    store: Store,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
+    log_path: str = "logs/copilot.jsonl",
+) -> Any:
+    """Build the copilot for one store, with the model passed in."""
+    return create_agent(
+        model,
+        tools=_make_tools(store),
+        system_prompt=INSTRUCTIONS,
+        middleware=[_approval_middleware(store)],
+        checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
+    )
