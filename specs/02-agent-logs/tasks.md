@@ -7,7 +7,7 @@
 Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed, the spec status must be Checked, and the spec, plan and tasks must be committed. Do one task, commit it, then stop. Test names are in section 6 of the plan. "Extra" means the last table there. "New tests" means the tests of this feature. The older tests must always stay green.
 
 ### Writing and counting the log
-- [ ] 1 (L1, L2, L3, L4): Write the tests L1-b, L1-c, L1-d, L3-e, L4-a, L4-b, L4-e, L4-f and L4-h, and the extra tests for a line without a chat and for the 200-character cut | Files: tests/test_logs.py | Done when: the 11 tests fail because `log_event` does not exist yet
+- [x] 1 (L1, L2, L3, L4): Write the tests L1-b, L1-c, L1-d, L3-e, L4-a, L4-b, L4-e, L4-f and L4-h, and the extra tests for a line without a chat and for the 200-character cut | Files: tests/test_logs.py | Done when: the 11 tests fail because `log_event` does not exist yet
 - [ ] 2 (L1, L2, L3, L4): Build `log_event`, with the 4 hiding steps of the plan in that order | Files: copilot/logs.py | Done when: the 11 tests from task 1 pass
 - [ ] 3 (L7): Write the tests L7-a and L7-c, and the extra tests for `auto` and for broken lines | Files: tests/test_logs.py | Done when: the 4 new tests fail because `summarize_logs` does not exist yet
 - [ ] 4 (L7): Build `read_events` and `summarize_logs` | Files: copilot/logs.py | Done when: all 15 new tests so far pass
