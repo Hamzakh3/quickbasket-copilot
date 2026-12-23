@@ -5,21 +5,42 @@ same name, so every money rule stays in copilot/store.py.
 """
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import HumanInTheLoopMiddleware, InterruptOnConfig
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    HumanInTheLoopMiddleware,
+    InterruptOnConfig,
+    ModelRequest,
+    ModelResponse,
+    ToolCallRequest,
+    ToolErrorMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import ToolCall
+from langchain_core.messages import AIMessage, ToolCall
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphBubbleUp
 
 from copilot.store import Store, normalize_order_id
 
 TOOL_NAMES = ["get_order", "find_products", "check_refund", "issue_refund", "create_ticket"]
 ORDER_NOT_FOUND = "The order was not found."
+FIXED_REPLY = (
+    "Sorry, something went wrong. Please try again, or ask me to create a ticket for our staff."
+)
+TOOL_FAILED = (
+    "The tool {tool} failed because of a problem on our side. Apologise to the customer "
+    "and offer to create a ticket for our staff."
+)
+TOOL_FAILED_EXTRA = {
+    "create_ticket": " No ticket was created, so never say that one was.",
+    "issue_refund": " The refund is not confirmed, so never say that it was paid.",
+}
 POLICIES_FILE = Path(__file__).resolve().parent.parent / "data" / "policies.md"
 BEHAVIOURS = """\
 You are the QuickBasket support copilot. You help our support staff answer customers.
@@ -140,6 +161,30 @@ def _approval_middleware(store: Store) -> HumanInTheLoopMiddleware:
     return HumanInTheLoopMiddleware(interrupt_on={"issue_refund": refund_config})
 
 
+def tool_failed_message(error: Exception, request: ToolCallRequest) -> str:
+    """What the AI is told when a tool breaks. Never the error text itself (R28)."""
+    name = request.tool_call["name"]
+    return TOOL_FAILED.format(tool=name) + TOOL_FAILED_EXTRA.get(name, "")
+
+
+class ModelErrorMiddleware(AgentMiddleware):
+    """When the AI model fails, reply with the fixed text and end the run normally (R28)."""
+
+    def __init__(self, log_path: str) -> None:
+        super().__init__()
+        self.log_path = log_path
+
+    def wrap_model_call(
+        self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]
+    ) -> ModelResponse | AIMessage:
+        try:
+            return handler(request)
+        except GraphBubbleUp:
+            raise
+        except Exception:  # noqa: BLE001 - any model failure gets the fixed reply
+            return AIMessage(content=FIXED_REPLY)
+
+
 def build_agent(
     model: BaseChatModel,
     store: Store,
@@ -151,6 +196,10 @@ def build_agent(
         model,
         tools=_make_tools(store),
         system_prompt=_instructions(),
-        middleware=[_approval_middleware(store)],
+        middleware=[
+            _approval_middleware(store),
+            ToolErrorMiddleware(tool_failed_message),
+            ModelErrorMiddleware(log_path),
+        ],
         checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
     )

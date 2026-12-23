@@ -23,7 +23,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 
 ### When something breaks
 - [x] 12 (R28): Write the tests R28-a to R28-d and the extra test for a broken create_ticket | Files: tests/test_agent.py | Done when: the 5 new tests fail because the error stops the chat
-- [ ] 13 (R28): Add `ToolErrorMiddleware` with our `on_error`, and `ModelErrorMiddleware` with the fixed reply | Files: copilot/agent.py | Done when: all 50 new tests so far pass
+- [x] 13 (R28): Add `ToolErrorMiddleware` with our `on_error`, and `ModelErrorMiddleware` with the fixed reply | Files: copilot/agent.py | Done when: all 50 new tests so far pass
 
 ### Logging every chat
 - [ ] 14 (L1, L2, L4, L5): Write the tests L1-a, L2-a, L2-b, L4-c, L4-g, L5-a, L5-b and L5-c, and the extra tests for a log that cannot be written and for a bad tool input | Files: tests/test_logs.py | Done when: the 10 new tests fail because the agent does not log yet
