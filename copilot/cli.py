@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import AIMessage
+from langgraph.types import Command
 
 from copilot.agent import FIXED_REPLY, build_agent
 from copilot.config import get_model
@@ -33,14 +34,49 @@ def _final_reply(messages: list[Any]) -> str:
     return last.text if last is not None else ""
 
 
+def _ask_reason() -> str:
+    """A reject needs a reason. Empty or only spaces is asked again (G8-i)."""
+    while True:
+        reason = input("  Reason: ").strip()
+        if reason:
+            return reason
+        print("  Please write a reason for the reject.")
+
+
+def _ask_decision() -> dict[str, str]:
+    """Only approve or reject count, also `new` and `exit` are asked again (Q6)."""
+    while True:
+        answer = input("  approve or reject? ").strip().lower()
+        if answer == "approve":
+            return {"type": "approve"}
+        if answer == "reject":
+            return {"type": "reject", "message": _ask_reason()}
+        print("  Please type approve or reject.")
+
+
+def _ask_decisions(request: dict[str, Any]) -> list[dict[str, str]]:
+    """Ask staff about each waiting refund, one after the other, in order (G8)."""
+    decisions = []
+    for action in request["action_requests"]:
+        print("Staff approval needed")
+        print(f"  {action['description']}")
+        decisions.append(_ask_decision())
+    return decisions
+
+
 def _run_turn(agent: Any, thread_id: str, text: str) -> str:
-    """Send one message, show each tool as it starts, and return the final reply."""
+    """Send one message, show each tool as it starts, ask staff about refunds,
+    and return the final reply."""
     config = {"configurable": {"thread_id": thread_id}}
     payload: Any = {"messages": [{"role": "user", "content": text}]}
-    for chunk in agent.stream(payload, config, stream_mode="custom"):
-        if isinstance(chunk, dict) and "tool" in chunk:
-            print(f"  [tool] {chunk['tool']}")
-    return _final_reply(agent.get_state(config).values["messages"])
+    while True:
+        for chunk in agent.stream(payload, config, stream_mode="custom"):
+            if isinstance(chunk, dict) and "tool" in chunk:
+                print(f"  [tool] {chunk['tool']}")
+        state = agent.get_state(config)
+        if not state.interrupts:
+            return _final_reply(state.values["messages"])
+        payload = Command(resume={"decisions": _ask_decisions(state.interrupts[0].value)})
 
 
 def run_chat(agent: Any, log_path: str) -> None:
