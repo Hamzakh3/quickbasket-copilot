@@ -17,7 +17,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 - [x] 6 (R24): Write the tests R24-a to R24-j and the extra test for a bad tool input | Files: tests/test_agent.py | Done when: the 11 new tests fail because `build_agent` does not exist yet
 - [x] 7 (G8, R14): Write the tests G8-a to G8-h and the extra test for the order note | Files: tests/test_agent.py | Done when: the 9 new tests fail because `build_agent` does not exist yet
 - [x] 8 (R24, G8): Build `TOOL_NAMES`, the 5 tools and `build_agent`, with the approval pause from the start | Files: copilot/agent.py | Done when: the 20 tests from tasks 6 and 7 pass (36 new tests so far)
-- [ ] 9 (R13, R25, R26, R29): Write the tests R25-a, R25-b, R26-a to R26-d and R29-c, and the extra tests for two agents and for the same item approved twice | Files: tests/test_agent.py | Done when: the 9 new tests run, and R25-a, R25-b and the "approved twice" test fail. The other 6 already pass
+- [x] 9 (R13, R25, R26, R29): Write the tests R25-a, R25-b, R26-a to R26-d and R29-c, and the extra tests for two agents and for the same item approved twice | Files: tests/test_agent.py | Done when: the 9 new tests run, and R25-a, R25-b and the "approved twice" test fail. The other 6 already pass
 - [ ] 10 (R25): Write the instructions: all of `data/policies.md` and the 5 behaviours | Files: copilot/agent.py | Done when: R25-a and R25-b pass
 - [ ] 11 (R13, R14, R17): Add the lock to `issue_refund` and `create_ticket`, one for each store, with no rule changes | Files: copilot/store.py | Done when: the "approved twice" test and all tests in tests/test_store.py pass (45 new tests so far)
 

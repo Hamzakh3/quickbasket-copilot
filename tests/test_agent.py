@@ -327,3 +327,180 @@ def test_G8_order_note_cannot_change_the_rules(log_path: Path) -> None:
 
     assert "does not fit" in told
     assert store.list_refunds() == []
+
+
+# ---------- R25 Instructions ----------
+
+
+def instructions_seen(log_path: Path) -> str:
+    model = FakeChatModel(["It is on its way."])
+    ask(new_agent(model, new_store(), log_path), "Where is QB-1005?")
+    assert len(model.calls) == 1
+    first = model.calls[0][0]
+    assert first.type == "system"
+    return str(first.content)
+
+
+def test_R25a_instructions_have_all_policies(log_path: Path) -> None:
+    policies = (Path(DATA_DIR) / "policies.md").read_text(encoding="utf-8")
+
+    seen = instructions_seen(log_path)
+
+    assert policies.strip() in seen
+    assert "Delivery fee is Rs 150" in seen
+
+
+def test_R25b_instructions_have_the_5_behaviours(log_path: Path) -> None:
+    seen = instructions_seen(log_path).lower()
+
+    # 1. Tools for every order fact, never invented.
+    assert "use the tools for every order fact" in seen
+    assert "never invent" in seen
+    # 2. Check a refund before promising it.
+    assert "use check_refund before you promise" in seen
+    # 3. The customer's language.
+    assert "reply in the customer's language" in seen
+    for language in ("english", "urdu", "roman urdu"):
+        assert language in seen
+    # 4. Only QuickBasket.
+    assert "talk only about quickbasket" in seen
+    # 5. A ticket when it cannot solve the problem.
+    assert "create a ticket with create_ticket" in seen
+
+
+# ---------- R26 Memory ----------
+
+
+def contents(messages: list[Any]) -> list[str]:
+    """The texts of the chat messages, without the instructions."""
+    return [str(m.content) for m in messages if m.type in ("human", "ai")]
+
+
+def test_R26a_same_chat_is_remembered(log_path: Path) -> None:
+    model = FakeChatModel(["It is on its way.", "The total is Rs 3270."])
+    agent = new_agent(model, new_store(), log_path)
+
+    ask(agent, "Where is QB-1005?")
+    ask(agent, "How much is the total?")
+
+    assert contents(model.calls[1]) == [
+        "Where is QB-1005?", "It is on its way.", "How much is the total?",
+    ]
+    assert len(model.calls) == 2
+
+
+def test_R26b_other_chat_sees_nothing(log_path: Path) -> None:
+    model = FakeChatModel(["It is on its way.", "Which order?"])
+    agent = new_agent(model, new_store(), log_path)
+
+    ask(agent, "Where is QB-1005?", thread="chat-A")
+    ask(agent, "How much is the total?", thread="chat-B")
+
+    assert contents(model.calls[1]) == ["How much is the total?"]
+    assert len(model.calls) == 2
+
+
+def test_R26c_going_back_to_a_chat_keeps_its_messages(log_path: Path) -> None:
+    model = FakeChatModel(["It is on its way.", "It was delivered.", "Rs 3270."])
+    agent = new_agent(model, new_store(), log_path)
+
+    ask(agent, "Where is QB-1005?", thread="chat-A")
+    ask(agent, "Where is QB-1001?", thread="chat-B")
+    ask(agent, "How much is the total?", thread="chat-A")
+
+    assert contents(model.calls[2]) == [
+        "Where is QB-1005?", "It is on its way.", "How much is the total?",
+    ]
+    assert len(model.calls) == 3
+
+
+def test_R26d_new_chat_cannot_refund_an_item_again(log_path: Path) -> None:
+    store = new_store()
+    model = FakeChatModel([
+        refund_call("QB-1001", "F-102", "damaged"), "Rs 520 is approved.",
+        tool_call("check_refund", {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"}),
+        "It was already refunded.",
+    ])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "The milk in QB-1001 was spoiled", thread="chat-A")
+    decide(agent, [approve()], thread="chat-A")
+
+    ask(agent, "Refund the milk in QB-1001", thread="chat-B")
+
+    assert "already refunded" in tool_result(model, call=3)
+    assert len(store.list_refunds()) == 1
+    assert len(model.calls) == 4
+
+
+def test_R26_two_agents_share_nothing(log_path: Path, tmp_path: Path) -> None:
+    store_1, store_2 = new_store(), new_store()
+    model_1 = FakeChatModel([refund_call("QB-1001", "F-102", "damaged"), "Approved.",
+                             tool_call("create_ticket", {"summary": "Call back",
+                                                         "category": "other",
+                                                         "priority": "low"}), "Done."])
+    model_2 = FakeChatModel([
+        tool_call("check_refund", {"order_id": "QB-1001", "sku": "F-102", "reason": "damaged"}),
+        "It can be refunded.",
+    ])
+    agent_1 = new_agent(model_1, store_1, log_path)
+    agent_2 = new_agent(model_2, store_2, tmp_path / "other.jsonl")
+
+    ask(agent_1, "The milk in QB-1001 was spoiled")
+    decide(agent_1, [approve()])
+    ask(agent_1, "Please call me back")
+    ask(agent_2, "Can the milk in QB-1001 be refunded?")
+
+    assert contents(model_2.calls[0]) == ["Can the milk in QB-1001 be refunded?"]
+    assert json.loads(tool_result(model_2))["eligible"] is True
+    assert store_2.list_refunds() == []
+    assert store_2.list_tickets() == []
+    assert len(store_1.list_refunds()) == 1
+    assert len(store_1.list_tickets()) == 1
+    assert (len(model_1.calls), len(model_2.calls)) == (4, 2)
+
+
+def test_G8_same_item_approved_twice_is_paid_once(log_path: Path) -> None:
+    import time
+
+    store = new_store()
+    real_check = store.check_refund
+
+    def slow_check(order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        result = real_check(order_id, sku, reason)
+        time.sleep(0.2)  # both refunds pass the check before either one is saved
+        return result
+
+    store.check_refund = slow_check  # type: ignore[method-assign]
+    both = two_calls(refund_call("QB-1001", "F-102", "damaged", "call_1"),
+                     refund_call("QB-1001", "F-102", "damaged", "call_2"))
+    model = FakeChatModel([both, "One refund is approved."])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "Refund the milk twice")
+
+    decide(agent, [approve(), approve()])
+
+    assert len(store.list_refunds()) == 1
+    told = [str(m.content) for m in tool_results(model, 1)]
+    assert sum("RF-0001" in text for text in told) == 1
+    assert sum("already refunded" in text for text in told) == 1
+    assert len(model.calls) == 2
+
+
+# ---------- R29 Model and key in the settings ----------
+
+
+def test_R29c_only_the_given_model_is_used(log_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import copilot.config
+
+    def no_real_model(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a real model was created")
+
+    monkeypatch.setattr(copilot.config, "init_chat_model", no_real_model)
+    for name in ("MODEL", "GOOGLE_API_KEY", "GROQ_API_KEY", "STORE_TODAY"):
+        monkeypatch.setenv(name, "")
+    model = FakeChatModel(["It is on its way."])
+
+    result = ask(new_agent(model, new_store(), log_path), "Where is QB-1005?")
+
+    assert final_reply(result) == "It is on its way."
+    assert len(model.calls) == 1
