@@ -27,7 +27,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 
 ### Logging every chat
 - [x] 14 (L1, L2, L4, L5): Write the tests L1-a, L2-a, L2-b, L4-c, L4-g, L5-a, L5-b and L5-c, and the extra tests for a log that cannot be written and for a bad tool input | Files: tests/test_logs.py | Done when: the 10 new tests fail because the agent does not log yet
-- [ ] 15 (L1, L2, L4, L5): Build `try_log_event` and `LogMiddleware` (`message_in`, `message_out`, `tool_call`) | Files: copilot/logs.py, copilot/agent.py | Done when: all 60 new tests so far pass
+- [x] 15 (L1, L2, L4, L5): Build `try_log_event` and `LogMiddleware` (`message_in`, `message_out`, `tool_call`) | Files: copilot/logs.py, copilot/agent.py | Done when: all 60 new tests so far pass
 - [ ] 16 (L3, L4, L6, L7): Write the tests L3-a to L3-d, L4-d, L4-i, L6-a to L6-c, L7-b and L7-d | Files: tests/test_logs.py | Done when: the 11 new tests fail because there are no `approval` and `error` lines yet
 - [ ] 17 (L3, L4, L6): Log the `approval` line in `ApprovalMiddleware`, and the `error` line for a broken tool and a failed model | Files: copilot/agent.py | Done when: all 71 new tests so far pass
 

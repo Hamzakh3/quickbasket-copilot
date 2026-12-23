@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -126,3 +127,14 @@ def summarize_logs(path: str | Path) -> dict[str, int]:
         "refunds_rejected": count(lambda e: _is_refund_decision(e, ("reject",))),
         "errors": count(lambda e: e.get("level") == "ERROR"),
     }
+
+
+def try_log_event(
+    path: str | Path, event: str, level: str = "INFO", **fields: Any
+) -> dict[str, Any] | None:
+    """Like `log_event`, but a log that cannot be written only gives a warning (Q7)."""
+    try:
+        return log_event(path, event, level=level, **fields)
+    except (OSError, TypeError, ValueError) as error:
+        print(f"Warning: the log could not be written ({type(error).__name__}).", file=sys.stderr)
+        return None

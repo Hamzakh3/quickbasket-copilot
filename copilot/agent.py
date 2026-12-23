@@ -5,6 +5,7 @@ same name, so every money rule stays in copilot/store.py.
 """
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,12 +21,15 @@ from langchain.agents.middleware import (
     ToolErrorMiddleware,
 )
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, ToolCall
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolCall, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.config import get_config, get_stream_writer
 from langgraph.errors import GraphBubbleUp
+from langgraph.types import Command
 
+from copilot.logs import try_log_event
 from copilot.store import Store, normalize_order_id
 
 TOOL_NAMES = ["get_order", "find_products", "check_refund", "issue_refund", "create_ticket"]
@@ -185,6 +189,76 @@ class ModelErrorMiddleware(AgentMiddleware):
             return AIMessage(content=FIXED_REPLY)
 
 
+def _thread_id() -> str | None:
+    """The chat ID of the run that is going on, or None outside a chat."""
+    try:
+        return get_config().get("configurable", {}).get("thread_id")
+    except RuntimeError:
+        return None
+
+
+def _last_message(messages: list[AnyMessage], kind: type[AnyMessage]) -> AnyMessage | None:
+    return next((message for message in reversed(messages) if isinstance(message, kind)), None)
+
+
+def _show_tool(name: str) -> None:
+    """Tell the terminal which tool starts now, through LangGraph's custom stream (R27)."""
+    try:
+        get_stream_writer()({"tool": name})
+    except RuntimeError:
+        pass  # not inside a run, so there is no one to tell
+
+
+def _worked(result: ToolMessage | Command[Any]) -> bool:
+    """A tool that could not run, like one with a bad input, did not work (Q11)."""
+    return not (isinstance(result, ToolMessage) and result.status == "error")
+
+
+class LogMiddleware(AgentMiddleware):
+    """Log message_in, message_out and every tool_call of the run (L1, L2, L5)."""
+
+    def __init__(self, log_path: str) -> None:
+        super().__init__()
+        self.log_path = log_path
+
+    def before_agent(self, state: Any, runtime: Any) -> None:
+        message = _last_message(state["messages"], HumanMessage)
+        if message is not None:
+            text = message.text
+            try_log_event(self.log_path, "message_in", thread_id=_thread_id(), text=text,
+                          chars=len(text))
+
+    def after_agent(self, state: Any, runtime: Any) -> None:
+        message = _last_message(state["messages"], AIMessage)
+        if message is not None:
+            try_log_event(self.log_path, "message_out", thread_id=_thread_id(),
+                          text=message.text)
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        name = request.tool_call["name"]
+        _show_tool(name)
+        started = time.perf_counter()
+        try:
+            result = handler(request)
+        except GraphBubbleUp:
+            raise
+        except Exception:
+            self._log_tool_call(request, ok=False, started=started)
+            raise
+        self._log_tool_call(request, ok=_worked(result), started=started)
+        return result
+
+    def _log_tool_call(self, request: ToolCallRequest, ok: bool, started: float) -> None:
+        ms = round((time.perf_counter() - started) * 1000)
+        try_log_event(self.log_path, "tool_call", thread_id=_thread_id(),
+                      tool=request.tool_call["name"], args=request.tool_call["args"], ok=ok,
+                      ms=ms)
+
+
 def build_agent(
     model: BaseChatModel,
     store: Store,
@@ -200,6 +274,7 @@ def build_agent(
             _approval_middleware(store),
             ToolErrorMiddleware(tool_failed_message),
             ModelErrorMiddleware(log_path),
+            LogMiddleware(log_path),
         ],
         checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
     )
