@@ -33,7 +33,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 
 ### The terminal
 - [x] 18 (R27, R28, R29): Write the tests R27-a to R27-f, R29-a and R29-b, and the extra test for any other error | Files: tests/test_agent.py | Done when: the 9 new tests fail because `copilot/cli.py` does not exist yet
-- [ ] 19 (R27, G8): Write the tests R27-g and G8-i, and the extra tests for other answers and for closing the program | Files: tests/test_agent.py | Done when: the 4 new tests fail because `copilot/cli.py` does not exist yet
+- [x] 19 (R27, G8): Write the tests R27-g and G8-i, and the extra tests for other answers and for closing the program | Files: tests/test_agent.py | Done when: the 4 new tests fail because `copilot/cli.py` does not exist yet
 - [ ] 20 (R27, R28, R29): Build the `chat` command: the loop, `new`, `exit`, the tool lines, the final reply, the message for a missing setting and the fixed reply for any other error | Files: copilot/cli.py | Done when: the 9 tests from task 18 pass
 - [ ] 21 (R27, G8): Add the approval screen to the chat | Files: copilot/cli.py | Done when: all 84 new tests so far pass
 - [ ] 22 (L8): Write the tests L8-a to L8-d and the extra test for zero or a negative number | Files: tests/test_logs.py | Done when: the 5 new tests fail because the `logs` command does not exist yet

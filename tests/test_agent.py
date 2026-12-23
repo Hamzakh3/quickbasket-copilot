@@ -826,3 +826,84 @@ def test_R29b_missing_setting_stops_the_chat_clearly(
     events = read_events(log_path)
     assert [e["event"] for e in events] == ["error"]
     assert "thread_id" not in events[0]
+
+
+# ---------- The approval screen in the terminal ----------
+
+
+def refund_in_terminal(log_path: Path, monkeypatch: pytest.MonkeyPatch,
+                       capsys: pytest.CaptureFixture[str], typed: list[str],
+                       replies: list[Any] | None = None) -> tuple[str, Store, FakeChatModel]:
+    store = new_store()
+    model = FakeChatModel([refund_call("QB-1001", "F-102", "damaged"),
+                           *(replies or ["Your refund is done."])])
+    agent = new_agent(model, store, log_path)
+    out = chat_in_terminal(agent, log_path, monkeypatch, capsys,
+                           ["The milk in QB-1001 was spoiled", *typed])
+    return out, store, model
+
+
+def test_R27g_chat_continues_after_an_approval(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, store, model = refund_in_terminal(
+        log_path, monkeypatch, capsys, ["approve", "Thanks!"],
+        ["Rs 520 is approved.", "You are welcome."])
+
+    assert "520" in out[: out.index("approve or reject")]
+    assert out.index("approve or reject") < out.index("Rs 520 is approved.")
+    assert out.index("Rs 520 is approved.") < out.index("You are welcome.")
+    assert len(store.list_refunds()) == 1
+    assert len(model.calls) == 3
+
+
+def test_G8i_reject_needs_a_reason(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from copilot.logs import read_events
+
+    out, store, model = refund_in_terminal(
+        log_path, monkeypatch, capsys, ["reject", "", "   ", "Need a photo first"])
+
+    assert out.count("Reason:") == 3
+    assert store.list_refunds() == []
+    approvals = [e for e in read_events(log_path) if e["event"] == "approval"]
+    assert [(e["decision"], e["reason"]) for e in approvals] == [("reject", "Need a photo first")]
+    assert len(model.calls) == 2
+
+
+def test_G8_other_answers_are_asked_again(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out, store, model = refund_in_terminal(
+        log_path, monkeypatch, capsys, ["new", "exit", "maybe", " Reject ", "No photo"])
+
+    assert out.count("approve or reject?") == 4
+    assert store.list_refunds() == []
+    assert "Your refund is done." in out  # the chat went on after the reject
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize("key", [EOFError, KeyboardInterrupt])
+def test_G8_closing_the_program_pays_nothing(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    key: type[BaseException],
+) -> None:
+    from copilot.cli import run_chat
+
+    store = new_store()
+    model = FakeChatModel([refund_call("QB-1001", "F-102", "damaged")])
+    agent = new_agent(model, store, log_path)
+    typed = iter(["The milk in QB-1001 was spoiled"])
+
+    def fake_input(prompt: str = "") -> str:
+        for line in typed:
+            return line
+        raise key  # Ctrl+D or Ctrl+C while the refund waits
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    run_chat(agent, str(log_path))  # ends normally, no error
+
+    assert store.list_refunds() == []
+    assert len(model.calls) == 1
