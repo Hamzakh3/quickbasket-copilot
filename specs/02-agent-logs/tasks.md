@@ -32,7 +32,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 - [x] 17 (L3, L4, L6): Log the `approval` line in `ApprovalMiddleware`, and the `error` line for a broken tool and a failed model | Files: copilot/agent.py | Done when: all 71 new tests so far pass
 
 ### The terminal
-- [ ] 18 (R27, R28, R29): Write the tests R27-a to R27-f, R29-a and R29-b, and the extra test for any other error | Files: tests/test_agent.py | Done when: the 9 new tests fail because `copilot/cli.py` does not exist yet
+- [x] 18 (R27, R28, R29): Write the tests R27-a to R27-f, R29-a and R29-b, and the extra test for any other error | Files: tests/test_agent.py | Done when: the 9 new tests fail because `copilot/cli.py` does not exist yet
 - [ ] 19 (R27, G8): Write the tests R27-g and G8-i, and the extra tests for other answers and for closing the program | Files: tests/test_agent.py | Done when: the 4 new tests fail because `copilot/cli.py` does not exist yet
 - [ ] 20 (R27, R28, R29): Build the `chat` command: the loop, `new`, `exit`, the tool lines, the final reply, the message for a missing setting and the fixed reply for any other error | Files: copilot/cli.py | Done when: the 9 tests from task 18 pass
 - [ ] 21 (R27, G8): Add the approval screen to the chat | Files: copilot/cli.py | Done when: all 84 new tests so far pass

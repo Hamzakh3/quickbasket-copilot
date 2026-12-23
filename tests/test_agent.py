@@ -608,3 +608,221 @@ def test_R28_broken_create_ticket_is_not_promised(log_path: Path) -> None:
     assert store.list_tickets() == []
     assert final_reply(result) == "Sorry, please try again."
     assert len(model.calls) == 2
+
+
+# ---------- R27 Terminal chat ----------
+
+
+def type_lines(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> None:
+    """Staff type these lines, one per question. After the last one, Ctrl+D."""
+    typed = iter(lines)
+
+    def fake_input(prompt: str = "") -> str:
+        print(prompt, end="")
+        try:
+            line = next(typed)
+        except StopIteration:
+            raise EOFError from None
+        print(line)
+        return line
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+
+def chat_in_terminal(agent: Any, log_path: Path, monkeypatch: pytest.MonkeyPatch,
+                     capsys: pytest.CaptureFixture[str], lines: list[str]) -> str:
+    from copilot.cli import run_chat
+
+    type_lines(monkeypatch, lines)
+    run_chat(agent, str(log_path))
+    return capsys.readouterr().out
+
+
+def chat_ids(log_path: Path) -> list[str]:
+    from copilot.logs import read_events
+
+    return [e["thread_id"] for e in read_events(log_path) if e["event"] == "message_in"]
+
+
+def test_R27a_tool_is_shown_before_the_reply(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}),
+                           "QB-1005 is on its way."])
+    agent = new_agent(model, new_store(), log_path)
+
+    out = chat_in_terminal(agent, log_path, monkeypatch, capsys, ["Where is QB-1005?"])
+
+    assert "get_order" in out
+    assert out.index("get_order") < out.index("QB-1005 is on its way.")
+    assert len(model.calls) == 2
+
+
+def test_R27b_only_the_final_reply_is_shown_once(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = tool_call("get_order", {"order_id": "QB-1005"})
+    first.content = "Let me look"
+    model = FakeChatModel([first, "QB-1005 is on its way"])
+    agent = new_agent(model, new_store(), log_path)
+
+    out = chat_in_terminal(agent, log_path, monkeypatch, capsys, ["Where is QB-1005?"])
+
+    assert out.count("QB-1005 is on its way") == 1
+    assert "Let me look" not in out
+    assert len(model.calls) == 2
+
+
+def test_R27c_new_starts_a_new_chat(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = FakeChatModel(["It is on its way.", "Which order?"])
+    agent = new_agent(model, new_store(), log_path)
+
+    chat_in_terminal(agent, log_path, monkeypatch, capsys,
+                     ["Where is QB-1005?", "new", "How much is the total?"])
+
+    assert len(model.calls) == 2
+    assert contents(model.calls[1]) == ["How much is the total?"]
+    first_id, second_id = chat_ids(log_path)
+    assert first_id != second_id
+
+
+def test_R27d_exit_ends_the_program(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = FakeChatModel(["It is on its way."])
+    agent = new_agent(model, new_store(), log_path)
+
+    chat_in_terminal(agent, log_path, monkeypatch, capsys,
+                     ["Where is QB-1005?", "exit", "Where is QB-1001?"])
+
+    assert len(model.calls) == 1
+
+
+def test_R27e_new_and_exit_ignore_capitals_and_spaces(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = FakeChatModel(["It is on its way.", "Which order?"])
+    agent = new_agent(model, new_store(), log_path)
+
+    chat_in_terminal(agent, log_path, monkeypatch, capsys,
+                     ["Where is QB-1005?", " NEW ", "How much is the total?", "Exit",
+                      "Where is QB-1001?"])
+
+    assert len(model.calls) == 2
+    assert contents(model.calls[1]) == ["How much is the total?"]
+    assert len(set(chat_ids(log_path))) == 2
+
+
+def test_R27f_new_inside_a_message_is_not_a_command(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = FakeChatModel(["It is on its way.", "No new date yet."])
+    agent = new_agent(model, new_store(), log_path)
+
+    chat_in_terminal(agent, log_path, monkeypatch, capsys,
+                     ["Where is QB-1005?", "Is there a new date for QB-1005?"])
+
+    assert len(model.calls) == 2
+    assert contents(model.calls[1])[-1] == "Is there a new date for QB-1005?"
+    assert len(set(chat_ids(log_path))) == 1
+
+
+class BreaksOnce:
+    """An agent whose first run fails with an error that is not a tool or the model."""
+
+    def __init__(self, agent: Any) -> None:
+        self.agent = agent
+        self.broken = False
+
+    def stream(self, *args: Any, **kwargs: Any) -> Any:
+        if not self.broken:
+            self.broken = True
+            raise RuntimeError("the saver is full of 0300-1234567")
+        return self.agent.stream(*args, **kwargs)
+
+    def get_state(self, *args: Any, **kwargs: Any) -> Any:
+        return self.agent.get_state(*args, **kwargs)
+
+
+def test_R28_other_error_does_not_stop_the_chat(
+    log_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from copilot.logs import read_events
+
+    model = FakeChatModel(["It is on its way."])
+    agent = BreaksOnce(new_agent(model, new_store(), log_path))
+
+    out = chat_in_terminal(agent, log_path, monkeypatch, capsys,
+                           ["Where is QB-1005?", "Where is QB-1005?"])
+
+    assert FIXED_REPLY in out
+    assert "It is on its way." in out
+    errors = [e for e in read_events(log_path) if e["event"] == "error"]
+    assert len(errors) == 1
+    assert errors[0]["where"] == "chat"
+    assert errors[0]["error"] == "the saver is full of [PHONE]"
+    assert len(model.calls) == 1
+
+
+# ---------- R29 Model and key in the settings (the real chat command) ----------
+
+
+@pytest.fixture
+def settings(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Made-up settings. Set variables always win over a local .env file."""
+    monkeypatch.setenv("MODEL", "google_genai:made-up-model-one")
+    monkeypatch.setenv("GOOGLE_API_KEY", "made-up-key")
+    monkeypatch.setenv("GROQ_API_KEY", "made-up-groq-key")
+    monkeypatch.setenv("STORE_TODAY", TODAY)
+    monkeypatch.setenv("REQUESTS_PER_MINUTE", "6")
+    return monkeypatch
+
+
+def test_R29a_model_follows_the_settings(
+    settings: pytest.MonkeyPatch, log_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import copilot.config
+    from copilot.cli import main
+
+    made: list[tuple[str, FakeChatModel]] = []
+
+    def fake_init_chat_model(name: str, **kwargs: Any) -> FakeChatModel:
+        model = FakeChatModel(["It is on its way."])
+        made.append((name, model))
+        return model
+
+    settings.setattr(copilot.config, "init_chat_model", fake_init_chat_model)
+    type_lines(settings, ["Where is QB-1005?"])
+    assert main(["chat"], log_path=str(log_path)) == 0
+
+    settings.setenv("MODEL", "groq:made-up-model-two")
+    type_lines(settings, ["Where is QB-1005?"])
+    assert main(["chat"], log_path=str(log_path)) == 0
+
+    assert [name for name, _ in made] == ["google_genai:made-up-model-one",
+                                          "groq:made-up-model-two"]
+    assert contents(made[1][1].calls[0]) == ["Where is QB-1005?"]
+    assert [len(model.calls) for _, model in made] == [1, 1]
+
+
+@pytest.mark.parametrize("missing", ["MODEL", "GOOGLE_API_KEY"])
+def test_R29b_missing_setting_stops_the_chat_clearly(
+    settings: pytest.MonkeyPatch, log_path: Path, capsys: pytest.CaptureFixture[str],
+    missing: str,
+) -> None:
+    from copilot.cli import main
+    from copilot.logs import read_events
+
+    settings.setenv(missing, "")  # empty, not deleted: a local .env cannot fill it in
+    type_lines(settings, ["Where is QB-1005?"])
+
+    assert main(["chat"], log_path=str(log_path)) != 0
+
+    seen = capsys.readouterr()
+    assert missing in seen.out + seen.err
+    assert "Where is QB-1005?" not in seen.out  # the chat never started
+    events = read_events(log_path)
+    assert [e["event"] for e in events] == ["error"]
+    assert "thread_id" not in events[0]
