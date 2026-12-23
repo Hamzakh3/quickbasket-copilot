@@ -10,7 +10,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 - [x] 1 (L1, L2, L3, L4): Write the tests L1-b, L1-c, L1-d, L3-e, L4-a, L4-b, L4-e, L4-f and L4-h, and the extra tests for a line without a chat and for the 200-character cut | Files: tests/test_logs.py | Done when: the 11 tests fail because `log_event` does not exist yet
 - [x] 2 (L1, L2, L3, L4): Build `log_event`, with the 4 hiding steps of the plan in that order | Files: copilot/logs.py | Done when: the 11 tests from task 1 pass
 - [x] 3 (L7): Write the tests L7-a and L7-c, and the extra tests for `auto` and for broken lines | Files: tests/test_logs.py | Done when: the 4 new tests fail because `summarize_logs` does not exist yet
-- [ ] 4 (L7): Build `read_events` and `summarize_logs` | Files: copilot/logs.py | Done when: all 15 new tests so far pass
+- [x] 4 (L7): Build `read_events` and `summarize_logs` | Files: copilot/logs.py | Done when: all 15 new tests so far pass
 
 ### The agent and staff approval
 - [ ] 5 (R28): Write the extra test for a fake model that fails, see it fail, then add scripted errors to the fake model | Files: tests/test_setup.py, tests/fakes.py | Done when: the new test passes and the older setup tests are still green

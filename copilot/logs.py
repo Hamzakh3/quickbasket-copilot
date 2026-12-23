@@ -79,3 +79,50 @@ def log_event(path: str | Path, event: str, level: str = "INFO", **fields: Any) 
     with log_path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(line) + "\n")
     return line
+
+
+def _parse_line(line: str) -> dict[str, Any] | None:
+    """Return one log line as a dict, or None when it is broken (Q8)."""
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def read_events(path: str | Path) -> list[dict[str, Any]]:
+    """Return every readable log line, oldest first. No file gives an empty list."""
+    log_path = Path(path)
+    if not log_path.exists():
+        return []
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return [event for event in map(_parse_line, lines) if event is not None]
+
+
+def _is_refund_decision(event: dict[str, Any], decisions: tuple[str, ...]) -> bool:
+    return (
+        event.get("event") == "approval"
+        and event.get("tool") == "issue_refund"
+        and event.get("decision") in decisions
+    )
+
+
+def summarize_logs(path: str | Path) -> dict[str, int]:
+    """Count the 8 things in L7 over the whole log. A missing file gives zeros."""
+    events = read_events(path)
+
+    def count(test: Any) -> int:
+        return sum(1 for event in events if test(event))
+
+    return {
+        "messages_in": count(lambda e: e.get("event") == "message_in"),
+        "messages_out": count(lambda e: e.get("event") == "message_out"),
+        "tool_calls": count(lambda e: e.get("event") == "tool_call"),
+        "tool_errors": count(lambda e: e.get("event") == "tool_call" and e.get("ok") is False),
+        "blocked": count(
+            lambda e: e.get("event") in ("guardrail_blocked", "prompt_leak_blocked")
+        ),
+        "refunds_approved": count(lambda e: _is_refund_decision(e, ("approve", "auto"))),
+        "refunds_rejected": count(lambda e: _is_refund_decision(e, ("reject",))),
+        "errors": count(lambda e: e.get("level") == "ERROR"),
+    }
