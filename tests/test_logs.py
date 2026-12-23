@@ -7,8 +7,14 @@ fails only its own tests. Every log file lives in pytest's tmp_path.
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any
+
+import pytest
+
+from tests.fakes import FakeChatModel, tool_call
+from tests.test_agent import CHAT, ask, break_once, final_reply, new_agent, new_store
 
 # ---------- Helpers ----------
 
@@ -250,3 +256,170 @@ def test_L7_broken_lines_are_skipped(tmp_path: Path) -> None:
     log(path, "message_out", thread_id="chat-1", text="It is on its way.")
 
     assert summary(path) == {**ZERO_SUMMARY, "messages_in": 1, "messages_out": 1}
+
+
+# ---------- Logging every chat (helpers from the agent tests) ----------
+
+TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+
+
+def events_of(path: Path) -> list[str]:
+    return [line["event"] for line in read_lines(path)]
+
+
+def lines_of(path: Path, event: str) -> list[dict[str, Any]]:
+    return [line for line in read_lines(path) if line["event"] == event]
+
+
+def where_is_qb_1005(path: Path, thread: str = CHAT) -> FakeChatModel:
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}),
+                           "QB-1005 is on its way."])
+    ask(new_agent(model, new_store(), path), "Where is QB-1005?", thread=thread)
+    assert len(model.calls) == 2
+    return model
+
+
+def test_L1a_one_question_gives_3_lines_in_order(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    where_is_qb_1005(path)
+
+    assert events_of(path) == ["message_in", "tool_call", "message_out"]
+    lines = read_lines(path)
+    assert lines[0]["text"] == "Where is QB-1005?"
+    assert lines[0]["chars"] == 17
+    assert lines[2]["text"] == "QB-1005 is on its way."
+
+
+def test_L2a_every_line_has_time_level_event_and_chat(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+
+    where_is_qb_1005(path)
+
+    lines = read_lines(path)
+    assert len(lines) == 3
+    for line in lines:
+        assert TIME.fullmatch(line["time"])
+        assert line["level"] == "INFO"
+        assert line["event"]
+        assert line["thread_id"] == CHAT
+
+
+def test_L2b_two_chats_have_different_ids(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    model = FakeChatModel(["It is on its way.", "It was delivered."])
+    agent = new_agent(model, new_store(), path)
+
+    ask(agent, "Where is QB-1005?", thread="chat-A")
+    ask(agent, "Where is QB-1001?", thread="chat-B")
+
+    ids = [line["thread_id"] for line in read_lines(path)]
+    assert ids == ["chat-A", "chat-A", "chat-B", "chat-B"]
+    assert len(model.calls) == 2
+
+
+def test_L4c_phone_in_tool_inputs_is_hidden(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    model = FakeChatModel([tool_call("create_ticket", {"summary": "Call 0333-7654321 about QB-1018",
+                                                       "category": "other",
+                                                       "priority": "normal"}), "Done."])
+    ask(new_agent(model, new_store(), path), "Please call me")
+
+    assert lines_of(path, "tool_call")[0]["args"]["summary"] == "Call [PHONE] about QB-1018"
+    assert "7654321" not in path.read_text(encoding="utf-8")
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize("length", [500, 501])
+def test_L4g_text_is_cut_after_500_characters(tmp_path: Path, length: int) -> None:
+    path = tmp_path / "copilot.jsonl"
+    text = ("About QB-1005 " + "a" * length)[:length]
+    model = FakeChatModel(["It is on its way."])
+    ask(new_agent(model, new_store(), path), text)
+
+    line = lines_of(path, "message_in")[0]
+    assert line["text"] == text[:500]
+    assert line["chars"] == length
+    assert len(model.calls) == 1
+
+
+def test_L5a_tool_call_shows_tool_inputs_result_and_time(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    args = {"order_id": "QB-1003", "sku": "E-401", "reason": "not_working"}
+    model = FakeChatModel([tool_call("check_refund", args), "It can be refunded."])
+    ask(new_agent(model, new_store(), path), "The kettle in QB-1003 is not working")
+
+    line = lines_of(path, "tool_call")[0]
+    assert line["tool"] == "check_refund"
+    assert line["args"] == args
+    assert line["ok"] is True
+    assert isinstance(line["ms"], int)
+    assert line["ms"] >= 0
+    assert len(model.calls) == 2
+
+
+def test_L5b_broken_tool_is_logged_as_not_worked(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    store = new_store()
+    break_once(store, "get_order", "disk failure")
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}), "Sorry."])
+    ask(new_agent(model, store, path), "Where is QB-1005?")
+
+    line = lines_of(path, "tool_call")[0]
+    assert line["tool"] == "get_order"
+    assert line["args"] == {"order_id": "QB-1005"}
+    assert line["ok"] is False
+    assert line["ms"] >= 0
+    assert len(model.calls) == 2
+
+
+def test_L5c_refusals_are_logged_as_worked(tmp_path: Path) -> None:
+    from langchain_core.messages import AIMessage
+
+    path = tmp_path / "copilot.jsonl"
+    calls = [
+        tool_call("check_refund", {"order_id": "QB-1004", "sku": "H-301", "reason": "damaged"},
+                  "call_1"),
+        tool_call("check_refund", {"order_id": "QB-1002", "sku": "F-104", "reason": "damaged"},
+                  "call_2"),
+        tool_call("get_order", {"order_id": "QB-9999"}, "call_3"),
+    ]
+    three = AIMessage(content="", tool_calls=[c.tool_calls[0] for c in calls])
+    model = FakeChatModel([three, "None of these can be refunded."])
+    ask(new_agent(model, new_store(), path), "Check these for me")
+
+    lines = lines_of(path, "tool_call")
+    assert len(lines) == 3
+    assert all(line["ok"] is True for line in lines)
+    assert lines_of(path, "error") == []
+    assert len(model.calls) == 2
+
+
+def test_L5_bad_tool_input_is_logged_as_not_worked(tmp_path: Path) -> None:
+    path = tmp_path / "copilot.jsonl"
+    model = FakeChatModel([tool_call("check_refund", {"order_id": "QB-1001", "sku": "F-102"}),
+                           "Which reason should I use?"])
+    ask(new_agent(model, new_store(), path), "Refund the milk in QB-1001")
+
+    line = lines_of(path, "tool_call")[0]
+    assert line["tool"] == "check_refund"
+    assert line["ok"] is False
+    assert lines_of(path, "error") == []
+    assert len(model.calls) == 2
+
+
+def test_L1_unwritable_log_does_not_stop_the_chat(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a_file = tmp_path / "not-a-folder"
+    a_file.write_text("", encoding="utf-8")
+    path = a_file / "copilot.jsonl"  # its "folder" is a file, so it cannot be written
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}),
+                           "QB-1005 is on its way."])
+
+    result = ask(new_agent(model, new_store(), path), "Where is QB-1005?")
+
+    assert final_reply(result) == "QB-1005 is on its way."
+    seen = capsys.readouterr()
+    assert "warning" in (seen.out + seen.err).lower()
+    assert len(model.calls) == 2
