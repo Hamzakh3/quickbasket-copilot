@@ -22,7 +22,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 - [x] 11 (R13, R14, R17): Add the lock to `issue_refund` and `create_ticket`, one for each store, with no rule changes | Files: copilot/store.py | Done when: the "approved twice" test and all tests in tests/test_store.py pass (45 new tests so far)
 
 ### When something breaks
-- [ ] 12 (R28): Write the tests R28-a to R28-d and the extra test for a broken create_ticket | Files: tests/test_agent.py | Done when: the 5 new tests fail because the error stops the chat
+- [x] 12 (R28): Write the tests R28-a to R28-d and the extra test for a broken create_ticket | Files: tests/test_agent.py | Done when: the 5 new tests fail because the error stops the chat
 - [ ] 13 (R28): Add `ToolErrorMiddleware` with our `on_error`, and `ModelErrorMiddleware` with the fixed reply | Files: copilot/agent.py | Done when: all 50 new tests so far pass
 
 ### Logging every chat

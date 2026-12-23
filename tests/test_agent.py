@@ -504,3 +504,107 @@ def test_R29c_only_the_given_model_is_used(log_path: Path, monkeypatch: pytest.M
 
     assert final_reply(result) == "It is on its way."
     assert len(model.calls) == 1
+
+
+# ---------- R28 When something breaks ----------
+
+FIXED_REPLY = (
+    "Sorry, something went wrong. Please try again, or ask me to create a ticket for our staff."
+)
+
+
+def break_once(store: Store, method: str, error: str) -> None:
+    """Make one store method raise an error the first time it is called."""
+    real = getattr(store, method)
+    calls = {"count": 0}
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError(error)
+        return real(*args, **kwargs)
+
+    setattr(store, method, broken)
+
+
+def test_R28a_broken_tool_gets_an_apology_without_the_error_text(log_path: Path) -> None:
+    store = new_store()
+    break_once(store, "get_order", "disk failure")
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}),
+                           "Sorry, I can make a ticket."])
+    agent = new_agent(model, store, log_path)
+
+    result = ask(agent, "Where is QB-1005?")
+
+    told = tool_results(model, 1)[0]
+    text = str(told.content).lower()
+    assert told.status == "error"
+    assert "failed" in text
+    assert "apologise" in text
+    assert "ticket" in text
+    assert "disk failure" not in text
+    assert final_reply(result) == "Sorry, I can make a ticket."
+    assert len(model.calls) == 2
+
+
+def test_R28b_tool_works_again_in_the_same_chat(log_path: Path) -> None:
+    store = new_store()
+    break_once(store, "get_order", "disk failure")
+    model = FakeChatModel([tool_call("get_order", {"order_id": "QB-1005"}), "Sorry.",
+                           tool_call("get_order", {"order_id": "QB-1001"}, "call_2"),
+                           "It was delivered."])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "Where is QB-1005?")
+
+    result = ask(agent, "Where is QB-1001?")
+
+    assert json.loads(tool_result(model, call=3))["order_id"] == "QB-1001"
+    assert final_reply(result) == "It was delivered."
+    assert len(model.calls) == 4
+
+
+def test_R28c_broken_refund_pays_nothing(log_path: Path) -> None:
+    store = new_store()
+    break_once(store, "issue_refund", "bank is down")
+    model = FakeChatModel([refund_call("QB-1001", "F-102", "damaged"), "Sorry, it failed."])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "The milk in QB-1001 was spoiled")
+
+    result = decide(agent, [approve()])
+
+    text = tool_result(model).lower()
+    assert "failed" in text
+    assert "not confirmed" in text
+    assert "bank is down" not in text
+    assert store.list_refunds() == []
+    assert final_reply(result) == "Sorry, it failed."
+    assert len(model.calls) == 2
+
+
+def test_R28d_failed_model_gives_the_fixed_reply(log_path: Path) -> None:
+    model = FakeChatModel([RuntimeError("model is down"), "It is on its way."])
+    agent = new_agent(model, new_store(), log_path)
+
+    assert final_reply(ask(agent, "Where is QB-1005?")) == FIXED_REPLY
+    assert final_reply(ask(agent, "Where is QB-1005?")) == "It is on its way."
+    assert len(model.calls) == 2
+
+
+def test_R28_broken_create_ticket_is_not_promised(log_path: Path) -> None:
+    store = new_store()
+    break_once(store, "create_ticket", "disk full")
+    model = FakeChatModel([tool_call("create_ticket", {"summary": "Cancel QB-1006",
+                                                       "category": "other",
+                                                       "priority": "normal",
+                                                       "order_id": "QB-1006"}),
+                           "Sorry, please try again."])
+    agent = new_agent(model, store, log_path)
+
+    result = ask(agent, "Please cancel QB-1006")
+
+    text = tool_result(model).lower()
+    assert "no ticket was created" in text
+    assert "disk full" not in text
+    assert store.list_tickets() == []
+    assert final_reply(result) == "Sorry, please try again."
+    assert len(model.calls) == 2
