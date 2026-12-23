@@ -37,7 +37,7 @@ Before task 1, the "Proposed" answers in section 7 of the spec must be confirmed
 - [x] 20 (R27, R28, R29): Build the `chat` command: the loop, `new`, `exit`, the tool lines, the final reply, the message for a missing setting and the fixed reply for any other error | Files: copilot/cli.py | Done when: the 9 tests from task 18 pass
 - [x] 21 (R27, G8): Add the approval screen to the chat | Files: copilot/cli.py | Done when: all 84 new tests so far pass
 - [x] 22 (L8): Write the tests L8-a to L8-d and the extra test for zero or a negative number | Files: tests/test_logs.py | Done when: the 5 new tests fail because the `logs` command does not exist yet
-- [ ] 23 (L8): Build `format_event` and the `logs` command, with and without `--last` | Files: copilot/logs.py, copilot/cli.py | Done when: all 89 new tests pass
+- [x] 23 (L8): Build `format_event` and the `logs` command, with and without `--last` | Files: copilot/logs.py, copilot/cli.py | Done when: all 89 new tests pass
 
 ### Before the pull request
 - [ ] 24 (R25): Do the checks R25-c to R25-h by hand with the real AI, each in a new chat, and fill in the table below. If one fails, improve the instructions and do that check again | Files: specs/02-agent-logs/tasks.md (and copilot/agent.py if needed) | Done when: all 6 checks say "pass" with the date

@@ -138,3 +138,34 @@ def try_log_event(
     except (OSError, TypeError, ValueError) as error:
         print(f"Warning: the log could not be written ({type(error).__name__}).", file=sys.stderr)
         return None
+
+
+_LINE_KEYS = ("time", "level", "event", "thread_id")
+CHAT_ID_CHARS = 8
+
+
+def _plain(value: Any) -> str:
+    """One value as short text on one line."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return " ".join(value.split())
+    return json.dumps(value, ensure_ascii=False)
+
+
+def format_event(event: dict[str, Any]) -> str:
+    """One log line in an easy-to-read form, not raw JSON (L8)."""
+    parts = [str(event.get("time", "")).replace("T", " "), str(event.get("level", "")),
+             str(event.get("event", ""))]
+    if event.get("thread_id"):
+        parts.append(f"chat {str(event['thread_id'])[:CHAT_ID_CHARS]}")
+    nested = []
+    for key, value in event.items():
+        if key in _LINE_KEYS:
+            continue
+        if isinstance(value, dict):
+            inner = ", ".join(f"{name}={_plain(item)}" for name, item in value.items())
+            nested.append(f"{key}: {inner}")
+        else:
+            parts.append(f"{key}={_plain(value)}")
+    return "  ".join(parts + nested)

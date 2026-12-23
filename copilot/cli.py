@@ -16,11 +16,21 @@ from langgraph.types import Command
 
 from copilot.agent import FIXED_REPLY, build_agent
 from copilot.config import get_model
-from copilot.logs import try_log_event
+from copilot.logs import format_event, read_events, summarize_logs, try_log_event
 from copilot.store import Store
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DEFAULT_LOG_PATH = "logs/copilot.jsonl"
+SUMMARY_LABELS = {
+    "messages_in": "Messages in",
+    "messages_out": "Messages out",
+    "tool_calls": "Tool calls",
+    "tool_errors": "Tool errors",
+    "blocked": "Blocked messages",
+    "refunds_approved": "Refunds approved",
+    "refunds_rejected": "Refunds rejected",
+    "errors": "Errors",
+}
 BANNER = 'QuickBasket copilot. Type "new" for a new chat, "exit" to stop.'
 
 
@@ -120,10 +130,33 @@ def _chat(log_path: str) -> int:
     return 0
 
 
+def _show_summary(log_path: str) -> int:
+    """Print the 8 counts with their names (L7, L8-a)."""
+    for key, count in summarize_logs(log_path).items():
+        print(f"{SUMMARY_LABELS[key] + ':':<19}{count}")
+    return 0
+
+
+def _show_last(log_path: str, last: int) -> int:
+    """Print the last lines, oldest first, easy to read (L8)."""
+    if last <= 0:
+        print("--last must be a whole number above 0.", file=sys.stderr)
+        return 2
+    events = read_events(log_path)
+    if not events:
+        print("There are no log lines yet.")
+        return 0
+    for event in events[-last:]:
+        print(format_event(event))
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="copilot.cli", description="QuickBasket copilot")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("chat", help="chat with the copilot")
+    logs = commands.add_parser("logs", help="show the log summary or the last lines")
+    logs.add_argument("--last", type=int, help="show the last N log lines instead")
     return parser
 
 
@@ -132,7 +165,9 @@ def main(argv: list[str] | None = None, log_path: str = DEFAULT_LOG_PATH) -> int
     args = _parser().parse_args(argv)
     if args.command == "chat":
         return _chat(log_path)
-    return 2
+    if args.last is None:
+        return _show_summary(log_path)
+    return _show_last(log_path, args.last)
 
 
 if __name__ == "__main__":
