@@ -20,17 +20,18 @@ def tool_call(name: str, args: dict[str, Any], call_id: str = "call_1") -> AIMes
 class FakeChatModel(BaseChatModel):
     """Return scripted replies in order and record the messages of every call.
 
-    `replies` holds plain text or AIMessages (see `tool_call`).
+    `replies` holds plain text, AIMessages (see `tool_call`) or errors. A scripted
+    error is raised instead of a reply, so tests can make the model fail.
     `structured` holds the objects returned through `with_structured_output`.
     """
 
-    _replies: list[str | AIMessage] = PrivateAttr()
+    _replies: list[str | AIMessage | Exception] = PrivateAttr()
     _structured: list[Any] = PrivateAttr()
     _calls: list[list[BaseMessage]] = PrivateAttr()
     _tools: list[Any] = PrivateAttr()
 
     def __init__(
-        self, replies: Sequence[str | AIMessage] = (), structured: Sequence[Any] = ()
+        self, replies: Sequence[str | AIMessage | Exception] = (), structured: Sequence[Any] = ()
     ) -> None:
         super().__init__()
         self._replies = list(replies)
@@ -80,6 +81,8 @@ class FakeChatModel(BaseChatModel):
     ) -> ChatResult:
         self._record(messages)
         reply = self._next(self._replies, "reply")
+        if isinstance(reply, Exception):
+            raise reply
         # A copy, so middleware that edits a message cannot change the script.
         message = AIMessage(reply) if isinstance(reply, str) else reply.model_copy(deep=True)
         return ChatResult(generations=[ChatGeneration(message=message)])

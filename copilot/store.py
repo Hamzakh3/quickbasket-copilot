@@ -2,6 +2,7 @@
 
 import json
 import re
+import threading
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
@@ -98,6 +99,9 @@ class Store:
         self._today = date.fromisoformat(store_today() if today is None else today)
         self._refunds: list[dict[str, Any]] = []
         self._tickets: list[dict[str, Any]] = []
+        # Tools can run at the same time. The lock makes "check, then save" one step,
+        # so one item can never be refunded twice. One lock per store.
+        self._lock = threading.Lock()
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         """Return the order with personal data hidden, or None (R2 to R4)."""
@@ -150,6 +154,10 @@ class Store:
 
     def issue_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
         """Refund one item line. Every rule is checked again first (R14)."""
+        with self._lock:
+            return self._issue_refund(order_id, sku, reason)
+
+    def _issue_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
         check = self.check_refund(order_id, sku, reason)
         if not check["eligible"]:
             return {"ok": False, "error": check["message"]}
@@ -171,6 +179,12 @@ class Store:
         self, summary: str, category: str, priority: str, order_id: str | None = None
     ) -> dict[str, Any]:
         """Create a ticket for staff. An empty order ID means no order (R15 to R17)."""
+        with self._lock:
+            return self._create_ticket(summary, category, priority, order_id)
+
+    def _create_ticket(
+        self, summary: str, category: str, priority: str, order_id: str | None
+    ) -> dict[str, Any]:
         problem = _ticket_problem(summary, category, priority)
         if problem:
             return {"ok": False, "error": problem}
