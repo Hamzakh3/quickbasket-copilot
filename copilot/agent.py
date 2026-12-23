@@ -5,6 +5,7 @@ same name, so every money rule stays in copilot/store.py.
 """
 
 import json
+import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -41,6 +42,8 @@ TOOL_FAILED = (
     "The tool {tool} failed because of a problem on our side. Apologise to the customer "
     "and offer to create a ticket for our staff."
 )
+# LangChain's own text for a reject with a reason. L6-b fails if its wording changes.
+_REJECT_REASON = re.compile(r"with reason: (?P<reason>.*)\Z", re.DOTALL)
 TOOL_FAILED_EXTRA = {
     "create_ticket": " No ticket was created, so never say that one was.",
     "issue_refund": " The refund is not confirmed, so never say that it was paid.",
@@ -155,14 +158,46 @@ def _refund_details(store: Store, args: dict[str, Any]) -> str:
     return f"{shown}, amount: Rs {check['amount']}"
 
 
-def _approval_middleware(store: Store) -> HumanInTheLoopMiddleware:
-    """Pause before every refund. Staff can only approve or reject (G8)."""
+def _reject_reason(message: ToolMessage) -> str:
+    """The reason staff gave for a reject, read from LangChain's message."""
+    match = _REJECT_REASON.search(str(message.content))
+    return match.group("reason") if match else ""
 
-    def describe(tool_call: ToolCall, state: Any, runtime: Any) -> str:
-        return _refund_details(store, tool_call["args"])
 
-    refund_config = InterruptOnConfig(allowed_decisions=["approve", "reject"], description=describe)
-    return HumanInTheLoopMiddleware(interrupt_on={"issue_refund": refund_config})
+class ApprovalMiddleware(HumanInTheLoopMiddleware):
+    """Pause before every refund. Staff can only approve or reject (G8).
+
+    After the decision it logs one approval line for each refund (L6). The code
+    before the pause runs again when the chat continues, so it logs only after
+    the decision has come back.
+    """
+
+    def __init__(self, store: Store, log_path: str) -> None:
+        def describe(tool_call: ToolCall, state: Any, runtime: Any) -> str:
+            return _refund_details(store, tool_call["args"])
+
+        refund = InterruptOnConfig(allowed_decisions=["approve", "reject"], description=describe)
+        super().__init__(interrupt_on={"issue_refund": refund})
+        self.log_path = log_path
+
+    def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        result = super().after_model(state, runtime)
+        if result and result.get("messages"):
+            self._log_decisions(result["messages"])
+        return result
+
+    def _log_decisions(self, messages: list[AnyMessage]) -> None:
+        ai_message, *answers = messages
+        rejected = {m.tool_call_id: m for m in answers if isinstance(m, ToolMessage)}
+        for call in ai_message.tool_calls:
+            if call["name"] not in self.interrupt_on:
+                continue
+            answer = rejected.get(call["id"])
+            try_log_event(
+                self.log_path, "approval", thread_id=_thread_id(), tool=call["name"],
+                decision="reject" if answer else "approve",
+                reason=_reject_reason(answer) if answer else "",
+            )
 
 
 def tool_failed_message(error: Exception, request: ToolCallRequest) -> str:
@@ -185,7 +220,9 @@ class ModelErrorMiddleware(AgentMiddleware):
             return handler(request)
         except GraphBubbleUp:
             raise
-        except Exception:  # noqa: BLE001 - any model failure gets the fixed reply
+        except Exception as error:  # noqa: BLE001 - any model failure gets the fixed reply
+            try_log_event(self.log_path, "error", level="ERROR", thread_id=_thread_id(),
+                          where="model", error=error)
             return AIMessage(content=FIXED_REPLY)
 
 
@@ -246,8 +283,10 @@ class LogMiddleware(AgentMiddleware):
             result = handler(request)
         except GraphBubbleUp:
             raise
-        except Exception:
+        except Exception as error:
             self._log_tool_call(request, ok=False, started=started)
+            try_log_event(self.log_path, "error", level="ERROR", thread_id=_thread_id(),
+                          where=name, error=error)
             raise
         self._log_tool_call(request, ok=_worked(result), started=started)
         return result
@@ -271,7 +310,7 @@ def build_agent(
         tools=_make_tools(store),
         system_prompt=_instructions(),
         middleware=[
-            _approval_middleware(store),
+            ApprovalMiddleware(store, log_path),
             ToolErrorMiddleware(tool_failed_message),
             ModelErrorMiddleware(log_path),
             LogMiddleware(log_path),
