@@ -581,3 +581,89 @@ def test_L7d_approved_day_8_counts_as_approved(tmp_path: Path) -> None:
     counts = summary(path)
     assert counts["refunds_approved"] == 1
     assert counts["tool_errors"] == 0
+
+
+# ---------- L8 Logs in the terminal ----------
+
+
+def logs_command(path: Path, capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:
+    from copilot.cli import main
+
+    code = main(["logs", *args], log_path=str(path))
+    seen = capsys.readouterr()
+    return code, seen.out + seen.err
+
+
+def write_lines(path: Path, count: int) -> None:
+    for number in range(1, count + 1):
+        log(path, "message_in", thread_id="chat-1", text=f"Message {number:02d} about QB-1005",
+            chars=24)
+
+
+def test_L8a_summary_is_shown_in_the_terminal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "copilot.jsonl"
+    refund_chat(path, "QB-1001", "F-102", "damaged", approve(), thread="chat-A")
+    refund_chat(path, "QB-1009", "G-206", "changed_mind", reject("Not this time"),
+                thread="chat-B")
+
+    code, out = logs_command(path, capsys)
+
+    assert code == 0
+    expected = {"Messages in": 2, "Messages out": 2, "Tool calls": 1, "Tool errors": 0,
+                "Blocked messages": 0, "Refunds approved": 1, "Refunds rejected": 1,
+                "Errors": 0}
+    for name, value in expected.items():
+        assert re.search(rf"^{name}:\s+{value}$", out, re.MULTILINE), name
+
+
+def test_L8b_last_20_of_25_lines_are_shown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "copilot.jsonl"
+    write_lines(path, 25)
+
+    code, out = logs_command(path, capsys, "--last", "20")
+
+    assert code == 0
+    shown = out.strip().splitlines()
+    assert len(shown) == 20
+    for number, line in zip(range(6, 26), shown, strict=True):
+        assert f"Message {number:02d} about QB-1005" in line
+        assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+INFO\s+message_in", line)
+    assert "Message 05" not in out
+    assert '{"' not in out  # easy to read, not raw JSON
+
+
+def test_L8c_fewer_lines_than_asked_are_all_shown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "copilot.jsonl"
+    write_lines(path, 3)
+
+    code, out = logs_command(path, capsys, "--last", "20")
+
+    assert code == 0
+    assert len(out.strip().splitlines()) == 3
+
+
+def test_L8d_no_log_gives_a_message(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = logs_command(tmp_path / "copilot.jsonl", capsys, "--last", "20")
+
+    assert code == 0
+    assert "There are no log lines yet." in out
+
+
+@pytest.mark.parametrize("last", ["0", "-5"])
+def test_L8_zero_or_negative_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], last: str
+) -> None:
+    path = tmp_path / "copilot.jsonl"
+    write_lines(path, 3)
+
+    code, out = logs_command(path, capsys, "--last", last)
+
+    assert code != 0
+    assert "above 0" in out
+    assert "Message 01" not in out
