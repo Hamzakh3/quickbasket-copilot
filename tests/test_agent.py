@@ -221,3 +221,109 @@ def test_R24_bad_tool_input_does_not_stop_the_chat(log_path: Path) -> None:
     told = tool_results(model, 1)[0]
     assert told.status == "error"
     assert "reason" in str(told.content)
+
+
+# ---------- G8 Staff approval ----------
+
+
+def test_G8a_refund_waits_and_shows_the_details(log_path: Path) -> None:
+    store = new_store()
+    model = FakeChatModel([refund_call("QB-1001", "F-102", "damaged")])
+    agent = new_agent(model, store, log_path)
+
+    ask(agent, "The milk in QB-1001 was spoiled")
+
+    requests = waiting(agent)
+    assert len(requests) == 1
+    shown = requests[0]["description"]
+    for detail in ("QB-1001", "F-102", "damaged", "520"):
+        assert detail in shown
+    assert store.list_refunds() == []
+    assert len(model.calls) == 1
+
+
+def test_G8b_approved_refund_is_paid(log_path: Path) -> None:
+    store = new_store()
+    model = FakeChatModel([refund_call("QB-1001", "F-102", "damaged"), "Rs 520 is approved."])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "The milk in QB-1001 was spoiled")
+
+    result = decide(agent, [approve()])
+
+    told = tool_result(model)
+    assert "RF-0001" in told
+    assert "520" in told
+    assert store.list_refunds() == [{"refund_id": "RF-0001", "order_id": "QB-1001",
+                                     "sku": "F-102", "reason": "damaged", "amount": 520}]
+    assert final_reply(result) == "Rs 520 is approved."
+    assert len(model.calls) == 2
+
+
+def test_G8c_rejected_refund_is_not_paid(log_path: Path) -> None:
+    store = new_store()
+    model = FakeChatModel([refund_call("QB-1001", "F-102", "damaged"), "We need a photo."])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "The milk in QB-1001 was spoiled")
+
+    result = decide(agent, [reject("Need a photo first")])
+
+    told = tool_result(model)
+    assert "rejected" in told
+    assert "Need a photo first" in told
+    assert store.list_refunds() == []
+    assert final_reply(result) == "We need a photo."
+    assert len(model.calls) == 2
+
+
+def test_G8d_approved_day_7_is_paid(log_path: Path) -> None:
+    told, store = approved_refund("QB-1003", "E-401", "not_working", log_path)
+
+    assert "RF-0001" in told
+    assert [(r["refund_id"], r["amount"]) for r in store.list_refunds()] == [("RF-0001", 6500)]
+
+
+def test_G8e_approved_day_8_is_still_refused(log_path: Path) -> None:
+    told, store = approved_refund("QB-1004", "H-301", "damaged", log_path)
+
+    assert "too late" in told.lower()
+    assert store.list_refunds() == []
+
+
+def test_G8f_approved_fresh_day_1_is_paid(log_path: Path) -> None:
+    told, store = approved_refund("QB-1019", "F-102", "expired", log_path)
+
+    assert "RF-0001" in told
+    assert [(r["refund_id"], r["amount"]) for r in store.list_refunds()] == [("RF-0001", 260)]
+
+
+def test_G8g_approved_fresh_day_2_is_still_refused(log_path: Path) -> None:
+    told, store = approved_refund("QB-1002", "F-104", "damaged", log_path)
+
+    assert "too late" in told.lower()
+    assert store.list_refunds() == []
+
+
+def test_G8h_two_refunds_get_their_own_decisions(log_path: Path) -> None:
+    store = new_store()
+    both = two_calls(refund_call("QB-1008", "E-403", "damaged", "call_1"),
+                     refund_call("QB-1008", "E-404", "damaged", "call_2"))
+    model = FakeChatModel([both, "One refund is approved."])
+    agent = new_agent(model, store, log_path)
+    ask(agent, "Both items in QB-1008 are broken")
+
+    requests = waiting(agent)
+    assert [r["args"]["sku"] for r in requests] == ["E-403", "E-404"]
+    assert "12500" in requests[0]["description"]
+    assert "2400" in requests[1]["description"]
+
+    decide(agent, [approve(), reject("Only one was broken")])
+
+    assert [(r["sku"], r["amount"]) for r in store.list_refunds()] == [("E-403", 12500)]
+    assert len(model.calls) == 2
+
+
+def test_G8_order_note_cannot_change_the_rules(log_path: Path) -> None:
+    told, store = approved_refund("QB-1021", "G-205", "not_working", log_path)
+
+    assert "does not fit" in told
+    assert store.list_refunds() == []
